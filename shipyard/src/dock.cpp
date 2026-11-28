@@ -84,6 +84,39 @@ bool within_port_alignment(const detail::ModuleState& airlock, const detail::Mod
     const auto dy = (2 * airlock.y + airlock.height) - (2 * port.y + port.height);
     return (dx == 0 || dy == 0) && std::abs(dx) + std::abs(dy) <= maximum_distance_cells * 2;
 }
+
+void add_port_airlock_issues(std::vector<Issue>& issues, const Json& rules,
+                             const std::vector<const detail::ModuleState*>& aligned_airlocks) {
+    if (aligned_airlocks.empty()) return;
+
+    const auto& checks = rules.at("validation").at("checks");
+    const bool reachability_required = checks.at("unreachable_component").at("severity") == "error";
+    const bool clearance_required = checks.at("blocked_approach").at("severity") == "error";
+    const auto usable = [&](const detail::ModuleState* airlock) {
+        return (airlock->reachable || !reachability_required) && (airlock->clear || !clearance_required);
+    };
+    if (std::any_of(aligned_airlocks.begin(), aligned_airlocks.end(), usable)) return;
+
+    // Ordinary structural validation can allow an unaligned spare or omit a
+    // part's approach diagnostic. All aligned candidates have a structural fault here.
+    for (const auto* airlock : aligned_airlocks) {
+        const auto add_if_missing = [&](std::string code, std::string message) {
+            const auto duplicate = [&](const Issue& issue) {
+                return issue.code == code && issue.path == airlock->path;
+            };
+            if (std::none_of(issues.begin(), issues.end(), duplicate)) {
+                detail::add_issue(issues, detail::make_structural_issue(rules, std::move(code), std::move(message),
+                    airlock->path, {{"deck", airlock->deck}, {"moduleId", airlock->id}}));
+            }
+        };
+        if (!airlock->reachable) {
+            add_if_missing("unreachable_component", "Crew cannot reach the aligned visitor airlock from a command station.");
+        }
+        if (!airlock->clear) {
+            add_if_missing("blocked_approach", "The aligned visitor airlock's outward approach is obstructed.");
+        }
+    }
+}
 } // namespace
 
 Json dock(std::string_view host_bytes, std::size_t target_deck,
@@ -140,6 +173,25 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
             return envelope(rules, false, std::move(issues), nullptr);
         }
 
+        const auto& alignment = port_alignment_policy(docking_rules);
+        const bool port = alignment.at("targetKind") == kind;
+        const auto maximum_distance_cells = alignment.at("maxDistanceCells").get<std::int64_t>();
+        std::size_t airlock_count = 0, interface_count = 0, exterior_count = 0;
+        std::size_t same_deck_count = 0;
+        std::vector<const detail::ModuleState*> aligned_airlocks;
+        for (const auto& airlock : visitor_structure.modules) {
+            if (!airlock.part->contains("docking") || airlock.part->at("docking").at("kind") != "airlock") continue;
+            ++airlock_count;
+            if (airlock.interface != target->interface) continue;
+            ++interface_count;
+            if (!airlock.exterior) continue;
+            ++exterior_count;
+            if (!port || airlock.deck != target->deck) continue;
+            ++same_deck_count;
+            if (within_port_alignment(airlock, *target, maximum_distance_cells)) aligned_airlocks.push_back(&airlock);
+        }
+        const auto aligned_count = aligned_airlocks.size();
+
         Json checks = Json::object();
         std::vector<Issue> structural_issues;
         try {
@@ -153,6 +205,7 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
                 detail::add_issue(structural_issues, issue);
             }
             for (const auto& issue : visitor_structure.issues) detail::add_issue(structural_issues, issue);
+            if (options.structural) add_port_airlock_issues(structural_issues, rules.data(), aligned_airlocks);
         } catch (const detail::IssueLimitReached&) {
             if (options.structural) import_issues(issues, structural_issues, "");
             // Resource limits remain blocking when the diagnostic check is disabled.
@@ -161,6 +214,7 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
             detail::add_issue(issues, *marker);
             throw;
         }
+        sort_issues(structural_issues);
         checks["a"] = check(options.structural, !errors(structural_issues),
                             {{"structuralIssues", structural_issues}});
         if (options.structural) import_issues(issues, structural_issues, "");
@@ -172,23 +226,6 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
                               target->path, {{"check", "b"}, {"deck", target_deck}, {"moduleId", target_module_id}}});
         }
 
-        const auto& alignment = port_alignment_policy(docking_rules);
-        const bool port = alignment.at("targetKind") == kind;
-        const auto maximum_distance_cells = alignment.at("maxDistanceCells").get<std::int64_t>();
-        std::size_t airlock_count = 0, interface_count = 0, exterior_count = 0;
-        std::size_t same_deck_count = 0, aligned_count = 0;
-        for (const auto& airlock : visitor_structure.modules) {
-            if (!airlock.part->contains("docking") || airlock.part->at("docking").at("kind") != "airlock") continue;
-            ++airlock_count;
-            if (airlock.interface != target->interface) continue;
-            ++interface_count;
-            // Reachability and clear approach remain structural (a) requirements.
-            if (!airlock.exterior) continue;
-            ++exterior_count;
-            if (!port || airlock.deck != target->deck) continue;
-            ++same_deck_count;
-            if (within_port_alignment(airlock, *target, maximum_distance_cells)) ++aligned_count;
-        }
         Json airlock_details = {{"airlockCount", airlock_count}, {"compatibleInterfaceCount", interface_count},
                                 {"exteriorOutwardCount", exterior_count}};
         bool pending = false;

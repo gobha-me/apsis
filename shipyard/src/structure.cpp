@@ -104,6 +104,15 @@ bool has_errors(const std::vector<Issue>& issues) {
 }
 } // namespace
 
+Issue make_structural_issue(const Json& rules, std::string code, std::string message,
+                            std::string path, Json details) {
+    const auto rule = severity_rule(code);
+    const auto level = severity(rules, rule);
+    details["rule"] = rules.at("validation").at("checks").contains(rule)
+        ? "/validation/checks/" + rule : "/validation/defaultSeverity";
+    return {std::move(code), level, std::move(message), std::move(path), std::move(details)};
+}
+
 StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& snapshot,
                                   const std::string& path, ValidationOptions options) {
     const auto& rules = snapshot.data();
@@ -113,12 +122,8 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
     StructureReport result;
     const auto issue = [&](std::string code, std::string message,
                            std::string location, Json details = Json::object()) {
-        const auto rule = severity_rule(code);
-        const auto level = severity(rules, rule);
-        details["rule"] = rules.at("validation").at("checks").contains(rule)
-            ? "/validation/checks/" + rule : "/validation/defaultSeverity";
-        add_issue(result.issues, {std::move(code), level, std::move(message),
-                                  std::move(location), std::move(details)});
+        add_issue(result.issues, make_structural_issue(rules, std::move(code), std::move(message),
+                                                      std::move(location), std::move(details)));
     };
     try {
         std::map<std::string, const Json*, std::less<>> catalogue;
