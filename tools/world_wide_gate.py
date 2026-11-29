@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import time
@@ -13,13 +14,10 @@ import time
 if __package__:
     from .seed_runner import wilson_bounds
 else:
-    # The CLI must keep the checkout unchanged when loading the shared helper.
-    previous_dont_write_bytecode = sys.dont_write_bytecode
-    try:
-        sys.dont_write_bytecode = True
-        from seed_runner import wilson_bounds
-    finally:
-        sys.dont_write_bytecode = previous_dont_write_bytecode
+    # Load the sibling source directly to support Python's safe-path mode and
+    # keep CLI invocations from writing bytecode into the checkout.
+    seed_runner_path = Path(__file__).resolve().with_name("seed_runner.py")
+    wilson_bounds = runpy.run_path(str(seed_runner_path))["wilson_bounds"]
 
 
 REPO = Path(__file__).resolve().parents[1]
