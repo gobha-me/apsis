@@ -771,6 +771,34 @@ class Geometry(PublicRenderer):
                 ordinary[deck].at(middle_x, bottom + 2),
             )
 
+    def test_distinct_holds_keep_their_own_spans_on_shared_decks(self):
+        design = self.hold_station(first=0, last=2)
+        design["holds"].append(
+            {"x": 9, "y": 9, "w": 2, "h": 2, "firstDeck": 1, "lastDeck": 3}
+        )
+        for deck in design["decks"][2:]:
+            del deck["floors"]["9,9"]
+
+        options = {"width": 320, "height": 320, "labels": False}
+        result = self.render(design, options=options, validate=True)
+        manifest, images = self.verify_bundle(result, design, options)
+        first, second = design["holds"]
+        self.assertCountEqual(
+            manifest["holds"],
+            [{**first, "label": "decks 1–3"}, {**second, "label": "decks 2–4"}],
+        )
+        camera = manifest["camera"]
+        cell = camera["cellPixels"]
+        # Both right edges run through material floor on all four decks.
+        floor = color(self.rules["floor"]["color"])
+        for hold, expected in (
+            (first, [BORDER, BORDER, BORDER, floor]),
+            (second, [floor, BORDER, BORDER, BORDER]),
+        ):
+            x = camera["originX"] + (hold["x"] + hold["w"]) * cell - 1
+            y = camera["originY"] + hold["y"] * cell + cell // 2
+            self.assertEqual([image.at(x, y) for image in images[:-1]], expected)
+
     def test_compact_hold_label_exact_digits_hyphen_and_endpoint_bitmap(self):
         # Literal reviewed 5x7 glyph expectations: no production font/helper is imported.
         glyphs = {
@@ -921,6 +949,39 @@ class Bounds(PublicRenderer):
             {"x": 0, "y": 0, "w": 1, "h": 1, "firstDeck": 0, "lastDeck": 0}
         ]
         self.rejected(self.render(holds), "hold_span")
+
+    def test_sealed_hold_with_warning_severity_has_no_render_artifacts(self):
+        rules = copy.deepcopy(self.rules)
+        rules["validation"]["checks"]["invalid_blueprint"]["severity"] = "warning"
+        request_options = {
+            "options": {"width": 320, "height": 320, "labels": False},
+            "rules": compact(rules),
+            "validate": True,
+        }
+        design = self.hold_station(count=2, first=0, last=1)
+        open_hold = self.request(design, **request_options)
+        design["decks"][1]["floors"]["9,6"] = True
+        sealed_hold = self.request(design, **request_options)
+
+        control, rejected = self.calls(open_hold, sealed_hold)
+        self.passed(control)
+        envelope = rejected["envelope"]
+        self.assertFalse(envelope["pass"])
+        self.assertEqual(envelope["status"], "FAIL")
+        self.assertEqual(envelope["operation"], "render")
+        self.assertIsNone(envelope["data"])
+        self.assertEqual(rejected["artifacts"], [])
+        issues = envelope["issues"]
+        self.assertEqual(issues, rejected["validation"]["issues"])
+        self.assertNotIn("error", [issue["severity"] for issue in issues])
+        self.assertEqual(
+            [
+                (issue["path"], issue["severity"], issue["details"]["rule"])
+                for issue in issues
+                if issue["code"] == "hold_open_column"
+            ],
+            [("/blueprint/holds/0", "warning", "/validation/checks/invalid_blueprint")],
+        )
 
     def test_raw_holds_only_subtotal4096_is_not_an_operational_overflow(self):
         design = self.station()

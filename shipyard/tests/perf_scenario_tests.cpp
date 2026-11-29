@@ -355,6 +355,105 @@ int main() {
                 "locations");
       });
 
+  suite.run("carried hold performance counts actual mezzanine floors", [&] {
+    const auto imported =
+        import_definition(fixture("kestrel-tender"), active, schema);
+    require(imported.ok(), "The Kestrel fixture must import with active rules");
+    auto carrier = imported.value->definition.at("blueprint");
+    auto &berth = carrier.at("decks").at(1).at("modules").at(10);
+    require(berth.at("id") == 22 && berth.at("craft").at("name") == "Skiff",
+            "The fixture must have the Skiff in berth 22");
+    auto &skiff = berth.at("craft");
+    const auto ladder_id = skiff.at("nextId").get<int>();
+    skiff.at("decks").at(0).at("modules").push_back(
+        {{"id", ladder_id}, {"type", "ladder"}, {"x", 13}, {"y", 10}, {"r", 0}});
+
+    Json mezzanine = Json::object();
+    for (int x = 12; x <= 14; ++x)
+      for (int y = 8; y <= 12; ++y)
+        mezzanine[std::to_string(x) + "," + std::to_string(y)] = true;
+    mezzanine.erase("14,9");
+    skiff.at("decks").push_back(
+        {{"name", "Cargo mezzanine"},
+         {"floors", mezzanine},
+         {"modules", Json::array({{{"id", ladder_id + 1}, {"type", "ladder"},
+                                   {"x", 13}, {"y", 10}, {"r", 0}},
+                                  {{"id", ladder_id + 2}, {"type", "cargo"},
+                                   {"x", 12}, {"y", 11}, {"r", 1}}})}});
+    skiff["nextId"] = ladder_id + 3;
+    skiff["holds"] = Json::array({{{"x", 13}, {"y", 9}, {"w", 2}, {"h", 2},
+                                    {"firstDeck", 0}, {"lastDeck", 1}}});
+    skiff.at("loads").at("cargo") = 0.5;
+    skiff.at("loads").at("sublightFuel") = 0.5;
+
+    const LoadFractions parent_override{.cargo = 0.75};
+    const auto before = perf(carrier.dump(), active, schema, parent_override);
+    auto &upper_floors = skiff.at("decks").at(1).at("floors");
+    upper_floors.erase("14,10");
+    const auto after = perf(carrier.dump(), active, schema, parent_override);
+    for (const Json *report : {&before, &after}) {
+      const auto &data = report->at("data");
+      require(report->at("pass") == true && data.at("structuralPass") == true,
+              "The carried hold must have a usable ladder and an open column: " +
+                  report->at("issues").dump());
+      const auto &definition = data.at("definition");
+      const auto &blueprint = definition.at("blueprint");
+      const auto &normalized =
+          blueprint.at("decks").at(1).at("modules").at(10).at("craft");
+      require(blueprint.at("loads").at("cargo") == 0.75 &&
+                  normalized.at("holds") == skiff.at("holds") &&
+                  normalized.at("loads") == skiff.at("loads"),
+              "The parent load override preserves the child's hold and loads");
+      const auto &performance = data.at("performance");
+      const auto &child = performance.at("carriedCraft").at(0).at("performance");
+      near(child.at("cargoMass"), 5.0, active, "one half-loaded cargo module");
+      near(child.at("sublightFuelMass"), 0.25, active, "child propellant");
+      near(performance.at("carriedLoadMass"), 5.25, active,
+           "parent counts the child's cargo and propellant once");
+    }
+    const auto &before_totals = before.at("data").at("definition").at("derived");
+    const auto &after_totals = after.at("data").at("definition").at("derived");
+    const auto &floor = active.data().at("floor");
+    for (const char *key : {"dryMass", "currentMass"}) {
+      near(after_totals.at(key),
+           before_totals.at(key).get<double>() - floor.at("mass").get<double>(),
+           active, key);
+      const auto &before_child = before_totals.at("carriedCraft").at(0);
+      const auto &after_child = after_totals.at("carriedCraft").at(0);
+      near(after_child.at(key),
+           before_child.at(key).get<double>() - floor.at("mass").get<double>(),
+           active, key);
+    }
+    for (const char *key : {"cost", "carriedCost"})
+      near(after_totals.at(key),
+           before_totals.at(key).get<double>() - floor.at("cost").get<double>(),
+           active, key);
+
+    upper_floors["14,9"] = true;
+    upper_floors["14,10"] = true;
+    auto warning_rules = active.data();
+    warning_rules["validation"]["checks"]["invalid_blueprint"]["severity"] =
+        "warning";
+    const auto warning = replacement(warning_rules, schema);
+    const auto sealed = perf(carrier.dump(), warning, schema, parent_override);
+    const auto &data = sealed.at("data");
+    require(sealed.at("status") == "FAIL" && sealed.at("pass") == false &&
+                data.is_object() && data.at("structuralPass") == false &&
+                data.at("ready") == false &&
+                data.at("performance").at("carriedCraft").size() == 1,
+            "A sealed carried hold fails readiness while totals stay inspectable");
+    const auto &issues = sealed.at("issues");
+    require(std::none_of(issues.begin(), issues.end(), [](const Json &item) {
+              return item.at("severity") == "error";
+            }),
+            "The hold warning must block readiness without another error");
+    const auto &item = finding(sealed, "hold_open_column");
+    require(item.at("severity") == "warning" &&
+                item.at("path") == "/blueprint/decks/1/modules/10/craft/holds/0" &&
+                !item.at("message").get<std::string>().empty(),
+            "Performance preserves the configured severity and nested hold path");
+  });
+
   suite.run("a child-specific F10 failure rejects the containing design", [&] {
     auto data = active.data();
     // Kestrel's 0.008 t/s engines have a valid denominator; Skiff's

@@ -16,8 +16,8 @@ Json canonical(std::string_view stem, const RulesSnapshot &active,
 }
 
 RulesSnapshot with_hangar_limits(const RulesSnapshot &active,
-                                 const SchemaSet &schema, int width,
-                                 int length) {
+                                 const SchemaSet &schema, double width,
+                                 double length) {
   auto changed = active.data();
   bool found = false;
   for (auto &part : changed["parts"]) {
@@ -51,7 +51,7 @@ const Json &find_issue(const Json &report, std::string_view code) {
 }
 
 void check_envelope(const Json &report, int visitor_width, int visitor_length,
-                    int hangar_width, int hangar_length,
+                    double hangar_width, double hangar_length,
                     std::string_view severity = "error") {
   require(report.at("operation") == "dock" &&
               report.at("status") == "FAIL" && report.at("pass") == false,
@@ -287,6 +287,82 @@ int main() {
             "an exact cardinal fit must still certify under warning severity");
 
     check_envelope(dock_with_warning(9, 9), 2, 10, 9, 9, "warning");
+  });
+
+  suite.run("warning severity still enforces the independent visitor deck cap",
+            [&] {
+    auto ship = skiff.at("blueprint");
+    const auto ladder = add_module(ship, "ladder", 13, 10);
+    ship["decks"].push_back(
+        {{"name", "Linked upper deck"},
+         {"floors", {{"13,10", true}}},
+         {"modules", Json::array({{{"id", ladder + 1},
+                                   {"type", "ladder"},
+                                   {"x", 13},
+                                   {"y", 10},
+                                   {"r", 0}}})}});
+    ship["nextId"] = ladder + 2;
+    require(validate(ship.dump(), active, schema).at("pass") == true,
+            "the visitor must have valid paired ladders and structure");
+
+    auto changed = with_hangar_limits(active, schema, 10, 6).data();
+    changed["validation"]["checks"]["docking"]["severity"] = "warning";
+    for (const int cap : {2, 1}) {
+      for (auto &part : changed["parts"])
+        if (part.at("id") == "stationHangar")
+          part["docking"]["maxDecks"] = cap;
+      const auto configured = load_rules(changed.dump(), schema);
+      require(configured.ok(), "warning docking severity and deck cap must load");
+      const auto report = dock(anchorage.dump(), 1, 15, ship.dump(),
+                               *configured.value, schema, options);
+      const auto &data = report.at("data");
+      const auto &hangar = data.at("hangar");
+      const bool fits = cap == 2;
+      require(hangar.at("visitorWidthM") == 6 &&
+                  hangar.at("visitorLengthM") == 10 &&
+                  hangar.at("maxWidthM") == 10 &&
+                  hangar.at("maxLengthM") == 6 &&
+                  hangar.at("widthLengthFit") == true &&
+                  !has_issue(report, "dock_hangar_size_limit"),
+              "the visitor must exactly fit the swapped envelope at both caps");
+      require(hangar.at("visitorDeckCount") == 2 &&
+                  hangar.at("maxDecks") == cap &&
+                  hangar.at("deckCountFits") == fits &&
+                  has_issue(report, "dock_hangar_deck_limit") == !fits &&
+                  report.at("status") == (fits ? "PASS" : "FAIL") &&
+                  report.at("pass") == fits && data.at("pending") == false,
+              "at-cap docking must certify and warning-only over-cap docking must fail");
+      if (!fits) {
+        const auto &item = find_issue(report, "dock_hangar_deck_limit");
+        require(item.at("severity") == "warning" &&
+                    item.at("path") == "/visitor/blueprint/decks" &&
+                    item.at("details") == Json{{"actual", 2}, {"maximum", 1}} &&
+                    std::none_of(report.at("issues").begin(),
+                                 report.at("issues").end(), [](const Json &issue) {
+                                   return issue.at("severity") == "error";
+                                 }),
+                "the over-cap failure must report the measured deck warning");
+      }
+    }
+  });
+
+  suite.run("each swapped hangar side uses its exact limit", [&] {
+    const double deficit = epsilon / 2;
+    require(10.0 - deficit < 10.0 && 6.0 - deficit < 6.0,
+            "the deficits must be representable on both swapped sides");
+    for (const auto &[width, length] :
+         {std::pair{10.0 - deficit, 6.0}, std::pair{10.0, 6.0 - deficit}}) {
+      const auto configured = with_hangar_limits(active, schema, width, length);
+      const auto report = dock(anchorage.dump(), 1, 15, skiff.dump(), configured,
+                               schema, options);
+      check_envelope(report, 6, 10, width, length);
+      const auto &item = find_issue(report, "dock_hangar_size_limit");
+      require(item.at("details") == Json{{"visitorWidthM", 6},
+                                          {"visitorLengthM", 10},
+                                          {"maxWidthM", width},
+                                          {"maxLengthM", length}},
+              "size diagnostics must report the exact rule-sourced bounds");
+    }
   });
 
   suite.run("hangar diagonal equality still rejects cardinal docking", [&] {

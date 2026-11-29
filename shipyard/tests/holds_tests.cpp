@@ -320,6 +320,26 @@ int main() {
     open_bottom["decks"][0]["floors"].erase("9,6");
     accepted(open_bottom, active, schema);
   });
+  suite.run("equal hold footprints on disjoint spans check their own floor planes", [&] {
+    const auto lower = hold(0, 1);
+    const auto upper = hold(2, 3);
+    auto design = volume(4, 7, 6, upper);
+    design["decks"][2]["floors"]["9,6"] = true;
+    design["holds"] = Json::array({lower, upper});
+    accepted(design, active, schema);
+
+    design["decks"][1]["floors"]["9,6"] = true;
+    for (const bool lower_first : {true, false}) {
+      design["holds"] = lower_first ? Json::array({lower, upper}) : Json::array({upper, lower});
+      const auto report = validate(design.dump(), active, schema);
+      const auto *lower_path = lower_first ? "/blueprint/holds/0" : "/blueprint/holds/1";
+      const auto *upper_path = lower_first ? "/blueprint/holds/1" : "/blueprint/holds/0";
+      const auto &details = finding(report, "hold_open_column", lower_path).at("details");
+      require(report.at("pass") == false && details.at("firstDeck") == 0 &&
+                  details.at("lastDeck") == 1 && !has_issue(report, "hold_open_column", upper_path),
+              "Closing the lower hold's interior plane must leave the upper hold's opening valid");
+    }
+  });
   suite.run("ladder chain must include first, middle and last deck", [&] {
     for (int missing : {0, 1, 2}) {
       auto design = volume();
@@ -449,7 +469,7 @@ int main() {
     design["holds"][0]["firstDeck"] = 1;
     accepted(design, active, schema);
   });
-  suite.run("hold geometry diagnostics follow the invalid blueprint check", [&] {
+  suite.run("hold geometry is required at both invalid blueprint severities", [&] {
     const auto record = hold(0, 1);
     auto sealed = volume(2, 7, 6, record);
     sealed["decks"][1]["floors"]["9,6"] = true;
@@ -462,8 +482,7 @@ int main() {
     auto rule_data = active.data();
     auto &validation = rule_data["validation"];
     validation["defaultSeverity"] = "warning";
-    for (bool reject : {true, false}) {
-      const auto *severity = reject ? "error" : "warning";
+    for (const auto *severity : {"error", "warning"}) {
       validation["checks"]["invalid_blueprint"]["severity"] = severity;
       const auto policy = load_rules(rule_data.dump(), schema);
       require(policy.ok(), "The default and the explicit shape severity are configurable");
@@ -481,11 +500,66 @@ int main() {
         const auto errors = std::count_if(diagnostics.begin(), diagnostics.end(), [](const Json &item) {
           return item.at("severity") == "error";
         });
-        require(matches == 1 && errors == (reject ? 1 : 0) &&
-                    report.at("pass") == !reject && !report.at("data").is_null(),
+        require(matches == 1 && errors == (std::string_view(severity) == "error" ? 1 : 0),
                 std::string(code) + " must follow the explicit shape severity: " + diagnostics.dump());
+        require(report.at("status") == "FAIL" && report.at("pass") == false &&
+                    report.at("data").at("structuralPass") == false &&
+                    report.at("data").at("definition").at("validation").at("ready") == false,
+                std::string(code) + " must block structural certification at either severity");
       }
     }
+  });
+  suite.run("warning severity cannot certify a sealed hold in carried craft", [&] {
+    auto rule_data = active.data();
+    rule_data["validation"]["checks"]["invalid_blueprint"]["severity"] = "warning";
+    for (auto &part : rule_data["parts"]) {
+      if (part.at("id") == "shuttleDock") {
+        part["carrier"]["maxWidthM"] = 20;
+        part["carrier"]["maxLengthM"] = 20;
+      }
+    }
+    const auto policy = load_rules(rule_data.dump(), schema);
+    require(policy.ok(), "The active carrier envelope and diagnostic severity are configurable");
+
+    auto child = volume(2, 7, 6, hold(0, 1));
+    child["buildType"] = "ship";
+    add_module(child, "microEngine", 9, 10);
+    auto host = station();
+    add_module(host, "shuttleDock", 12, 5);
+    fill(host, 0, 12, 5, 4, 6);
+    auto &carried = host["decks"][0]["modules"][5]["craft"];
+    carried = child;
+
+    DockOptions options;
+    options.matchingAirlock = false;
+    const auto ship = visitor();
+    accepted(host, *policy.value, schema);
+    require(dock_at_port(host, ship, *policy.value, schema, options).at("pass") == true,
+            "The carrier and visitor can dock while the carried hold has its opening");
+
+    carried["decks"][1]["floors"]["9,6"] = true;
+    const auto require_sealed_warning = [](const Json &report, std::string_view path) {
+      const auto &issues = report.at("issues");
+      require(report.at("status") == "FAIL" && report.at("pass") == false &&
+                  std::none_of(issues.begin(), issues.end(), [](const Json &item) {
+                    return item.at("severity") == "error";
+                  }),
+              "The carried hold alone must prevent certification with a warning: " + issues.dump());
+      require(std::count_if(issues.begin(), issues.end(), [&](const Json &item) {
+                return item.at("code") == "hold_open_column" && item.at("path") == path &&
+                       item.at("severity") == "warning";
+              }) == 1, "The sealed hold must keep its exact carried-craft path");
+    };
+    const std::string path = "/blueprint/decks/0/modules/5/craft/holds/0";
+    const auto checked = validate(host.dump(), *policy.value, schema);
+    require_sealed_warning(checked, path);
+    require(checked.at("data").at("structuralPass") == false,
+            "The carried hold must block its carrier's structural validation");
+    const auto docked = dock_at_port(host, ship, *policy.value, schema, options);
+    require_sealed_warning(docked, "/host" + path);
+    require(docked.at("data").at("checks").at("a").at("status") == "FAIL" &&
+                docked.at("data").at("pending") == false,
+            "With F21 disabled, the carried hold must fail the enabled docking structural check");
   });
   suite.run("hangar overlap on only the inclusive last hold deck is still forbidden", [&] {
     auto design = volume(4, 7, 6, hold(0, 2));
