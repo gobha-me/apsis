@@ -140,6 +140,24 @@ int main() {
       outcome(run(station, ship(10 + dx, 10 + dy), configured, schema),
               fits, 1, 1, 1, 1, fits ? 1 : 0);
   });
+  suite.run("port centre distance stays exact in cells with changed numeric rules", [&] {
+    auto data = active.data();
+    data["numeric"]["epsilon"] = 0.75;
+    data["cellSizeM"] = 3;
+    data["floor"]["cellSizeM"] = 3;
+    const auto station = host();
+
+    dimensions(data, 1, 1, 1, 1);
+    const auto single_cell = changed_rules(data, schema);
+    outcome(run(station, ship(10, 11), single_cell, schema), true);
+
+    // With a taller airlock the centre offsets are 0.5 and 1.5 cells.
+    // The latter is outside the limit even though its excess is below epsilon.
+    dimensions(data, 1, 1, 1, 2);
+    const auto tall_airlock = changed_rules(data, schema);
+    outcome(run(station, ship(10, 10), tall_airlock, schema), true);
+    outcome(run(station, ship(10, 11), tall_airlock, schema), false, 1, 1, 1, 1, 0);
+  });
   suite.run("same deck uses array index rather than label or candidate centre", [&] {
     auto station = host();
     auto visitor = ship(10, 10);

@@ -287,6 +287,21 @@ void spare_airlock_alignment_boundary(const RulesSnapshot &active,
   require_port_checks(reachable_spare, true, 2, "PASS");
   require(!has_issue(reachable_spare, "blocked_approach"),
           "The later aligned airlock supplies both crew access and clearance");
+
+  // Changing only the spare's interface leaves standalone structure valid.
+  ship["decks"][0]["modules"].back()["interface"] = "cargo";
+  require(validate(ship.dump(), docking_rules, schema).at("pass") == true,
+          "The cargo spare remains structurally usable");
+  const auto wrong_interface = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(wrong_interface, false, 1, "FAIL");
+  require_airlock_issue(wrong_interface, "blocked_approach", "error", 3, 4);
+
+  auto cargo_station = station;
+  cargo_station["decks"][0]["modules"].back()["interface"] = "cargo";
+  const auto cargo_match = dock_at_port(cargo_station, ship, docking_rules, schema);
+  require_port_checks(cargo_match, true, 1, "PASS");
+  require(!has_issue(cargo_match, "blocked_approach"),
+          "A cargo port can use the clear cargo airlock at the same position");
 }
 
 void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) {
