@@ -28,9 +28,9 @@ void accepted(const Json &blueprint, const RulesSnapshot &active,
           "export and reimport must preserve grapheme name bytes");
 }
 
-void rejected_name(const Json &blueprint, const RulesSnapshot &active,
+void rejected_name(const Json &input, const RulesSnapshot &active,
                    const SchemaSet &schema, std::string_view path = "/name") {
-  const auto imported = import_definition(blueprint.dump(), active, schema);
+  const auto imported = import_definition(input.dump(), active, schema);
   require(!imported.ok() && issue(imported.issues, "field_limit", path),
           "one cluster beyond active name limit must reject at " +
               std::string(path) + ": " + Json(imported.issues).dump());
@@ -103,6 +103,40 @@ int main() {
     rejected_name(blueprint, active, schema); // Exactly 81 independent clusters.
   });
 
+  suite.run("non-regional text resets flag pairing", [&] {
+    const auto narrow = cap(active, schema, 3);
+    auto blueprint = blank();
+    // Singleton indicator, ASCII, then a flag and an optional singleton.
+    blueprint["name"] = "\U0001F1FAx\U0001F1E8\U0001F1E6";
+    accepted(blueprint, narrow, schema);
+    blueprint["name"] = "\U0001F1FAx\U0001F1E8\U0001F1E6\U0001F1F8";
+    rejected_name(blueprint, narrow, schema);
+  });
+
+  suite.run("emoji ZWJ joining requires pictographs on both sides", [&] {
+    const auto narrow = cap(active, schema, 1);
+    auto blueprint = blank();
+    blueprint["name"] = "\U0001F469\U0001F3FD\u200D\U0001F680";
+    accepted(blueprint, narrow, schema);
+    blueprint["name"] = "x\u200D";
+    accepted(blueprint, narrow, schema);
+    blueprint["name"] = "x\u200D\U0001F680";
+    rejected_name(blueprint, narrow, schema);
+    blueprint["name"] = "\U0001F469\U0001F3FD\u200Dx";
+    rejected_name(blueprint, narrow, schema);
+  });
+
+  suite.run("Unicode 18 joins a leading Indic linker to its consonant", [&] {
+    const auto narrow = cap(active, schema, 1);
+    auto blueprint = blank();
+    // Unicode 18.0 GraphemeBreakTest.txt groups 094D, 0308 and 0915.
+    const std::string name = "\u094D\u0308\u0915";
+    blueprint["name"] = name;
+    accepted(blueprint, narrow, schema);
+    blueprint["name"] = name + "x";
+    rejected_name(blueprint, narrow, schema);
+  });
+
   suite.run("one-grapheme and leading combining names keep exact boundaries", [&] {
     const auto narrow = cap(active, schema, 1);
     auto blueprint = blank();
@@ -139,6 +173,32 @@ int main() {
     carrier["decks"][0]["modules"][0]["craft"]["name"] =
         repeat("\U0001F44D\U0001F3FD", 81);
     rejected_name(carrier, active, schema, "/decks/0/modules/0/craft/name");
+  });
+
+  suite.run("v3 imports preserve mixed names at the active cap", [&] {
+    const auto narrow = cap(active, schema, 5);
+    auto wrapper =
+        Json::parse(read("fixtures/v3/apsis-wren-definition-v3.json"));
+    // Five clusters: ASCII, rocket, decomposed acute, emoji modifier/ZWJ,
+    // and flag. The historical wrapper includes its own rules snapshot.
+    const std::string name = "A\U0001F680e\u0301"
+                             "\U0001F469\U0001F3FD\u200D\U0001F680"
+                             "\U0001F1FA\U0001F1F8";
+    auto &blueprint = wrapper.at("blueprint");
+    blueprint["name"] = name;
+    for (const auto *source : {&blueprint, &wrapper}) {
+      const auto imported = import_definition(source->dump(), narrow, schema);
+      require(imported.ok(), "v3 input at the active grapheme cap must import: " +
+                                 Json(imported.issues).dump());
+      require(imported.value->migration.sourceVersion == 3 &&
+                  imported.value->migration.targetVersion == 4,
+              "accepted v3 name must go through v4 migration");
+      require(imported.value->definition.at("blueprint").at("name") == name,
+              "migration must retain the exact mixed name bytes");
+    }
+    blueprint["name"] = name + "x";
+    rejected_name(blueprint, narrow, schema);
+    rejected_name(wrapper, narrow, schema, "/blueprint/name");
   });
 
   suite.run("active caps 3 and 100 govern names and both design defaults", [&] {
@@ -235,7 +295,8 @@ int main() {
     auto malformed = bytes;
     malformed.replace(pos, 5, "\xF0\x28\x8C\x28");
     const auto bad = import_definition(malformed, active, schema);
-    require(!bad.ok(), "malformed UTF8 must reject before grapheme decoding");
+    require(!bad.ok() && issue(bad.issues, "invalid_json", ""),
+            "malformed UTF8 must reject in the parser before grapheme decoding");
   });
   return suite.finish();
 }
