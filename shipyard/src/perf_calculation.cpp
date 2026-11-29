@@ -9,6 +9,12 @@
 #include <string>
 
 namespace apsis::shipyard::detail {
+bool has_jump_fuel(double charges, const RulesSnapshot& rules) {
+    const auto fuel_per_jump = rules.data().at("performance").at("jumpFuelPerJump").get<double>();
+    const auto epsilon = rules.data().at("numeric").at("epsilon").get<double>();
+    return charges > 0 && charges - fuel_per_jump >= -epsilon;
+}
+
 namespace {
 struct FormulaFailure {};
 
@@ -232,7 +238,7 @@ struct Calculator {
         if (ship && weak) advisory("weak_acceleration", "Current acceleration is below the active rules' advisory threshold.",
             "/performance/acceleration", {{"acceleration", current.at("acceleration")}, {"threshold", policy.at("underpoweredAcceleration")}});
         if (engine_count && current.at("sublightFuelMass").get<double>() <= 0) advisory("no_sublight_fuel", "Engines are fitted without loaded sublight propellant.", "/performance/sublight/current");
-        if (number("rating") > 0 && near_less(current.at("jumpCharges"), policy.at("jumpFuelPerJump"))) advisory("no_jump_fuel", "A jump drive is fitted with fewer than one jump's fuel currently loaded.", "/performance/jump/current");
+        if (!drives.empty() && !has_jump_fuel(current.at("jumpCharges"), snapshot)) advisory("no_jump_fuel", "A jump drive is fitted with fewer than one jump's fuel currently loaded.", "/performance/jump/current");
         if (number("shield") > policy.at("advisoryShieldCount").get<double>() || number("weapon") > policy.at("advisoryWeaponCount").get<double>()) advisory("excess_defence", "Defence equipment exceeds the active rules' advisory counts.", "/performance");
         for (const auto& [code, rule] : rules.at("advisories").items()) {
             const auto& types = rule.at("buildTypes");
@@ -250,12 +256,13 @@ struct Calculator {
 } // namespace
 
 Result<Json> calculate_performance(const Json& definition, const RulesSnapshot& rules,
-                                   const SchemaSet& schemas, const Json& loads, InputLimits limits) {
+                                   const SchemaSet& schemas, const Json& loads) {
     Calculator calculator(definition, rules, loads);
     try {
         auto performance = calculator.calculate();
         Json carried = Json::array();
         bool rejected_child = false;
+        std::size_t child_index = 0;
         const auto& decks = definition.at("blueprint").at("decks");
         for (std::size_t d = 0; d < decks.size(); ++d) {
             const auto& modules = decks[d].at("modules");
@@ -263,8 +270,8 @@ Result<Json> calculate_performance(const Json& definition, const RulesSnapshot& 
                 const auto& module = modules[m];
                 if (!module.contains("craft") || module.at("craft").is_null()) continue;
                 const auto child_path = "/blueprint/decks/" + std::to_string(d) + "/modules/" + std::to_string(m) + "/craft";
-                const auto output_path = "/performance/carriedCraft/" + std::to_string(carried.size()) + "/performance";
-                auto imported = import_definition(canonical_json(module.at("craft")), rules, schemas, limits);
+                const auto output_path = "/performance/carriedCraft/" + std::to_string(child_index++) + "/performance";
+                auto imported = import_parsed_definition(module.at("craft"), rules, schemas, {});
                 const auto append = [&](std::vector<Issue> child_issues) {
                     const Issue* truncated = nullptr;
                     for (auto& issue : child_issues) {
@@ -294,7 +301,7 @@ Result<Json> calculate_performance(const Json& definition, const RulesSnapshot& 
                 append(std::move(imported.issues));
                 if (!imported.ok()) { rejected_child = true; continue; }
                 const auto& child = imported.value->definition;
-                auto calculated = calculate_performance(child, rules, schemas, child.at("blueprint").at("loads"), limits);
+                auto calculated = calculate_performance(child, rules, schemas, child.at("blueprint").at("loads"));
                 append(std::move(calculated.issues));
                 if (!calculated.ok()) { rejected_child = true; continue; }
                 carried.push_back({{"deck", d}, {"moduleId", module.at("id")},

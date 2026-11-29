@@ -335,7 +335,11 @@ Result<ImportedDefinition> detail::import_with_load_overrides(std::string_view b
     const Json& load_overrides) {
     auto parsed = parse_json(bytes, limits);
     if (!parsed.ok()) return {std::nullopt, std::move(parsed.issues)};
-    const auto& input = *parsed.value;
+    return import_parsed_definition(*parsed.value, rules, schemas, load_overrides);
+}
+
+Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
+    const RulesSnapshot& rules, const SchemaSet& schemas, const Json& load_overrides) {
     if (!input.is_object() || !input.contains("schema") || !input.at("schema").is_string()) {
         return {std::nullopt, {error("unsupported_schema", "An explicit supported blueprint or definition schema is required.", "/schema")}};
     }
