@@ -131,6 +131,28 @@ int main() {
     rejected_name(blueprint, narrow, schema);
   });
 
+  suite.run("combining mark position determines flag and emoji boundaries", [&] {
+    const auto one = cap(active, schema, 1);
+    const auto two = cap(active, schema, 2);
+    auto blueprint = blank();
+
+    // An accent after the RI pair stays with the flag. Between the two
+    // indicators, it attaches to the first and interrupts the pair.
+    blueprint["name"] = "\U0001F1FA\U0001F1F8\u0301";
+    accepted(blueprint, one, schema);
+    blueprint["name"] = "\U0001F1FA\u0301\U0001F1F8";
+    accepted(blueprint, two, schema);
+    rejected_name(blueprint, one, schema);
+
+    // An Extend before the ZWJ still permits emoji joining. After the ZWJ
+    // it stays in the first cluster and the rocket starts a second cluster.
+    blueprint["name"] = "\U0001F469\u0301\u200D\U0001F680";
+    accepted(blueprint, one, schema);
+    blueprint["name"] = "\U0001F469\u200D\u0301\U0001F680";
+    accepted(blueprint, two, schema);
+    rejected_name(blueprint, one, schema);
+  });
+
   suite.run("Unicode 18 joins a leading Indic linker to its consonant", [&] {
     const auto narrow = cap(active, schema, 1);
     auto blueprint = blank();
