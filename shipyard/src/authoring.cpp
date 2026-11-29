@@ -163,8 +163,10 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
         decks.push_back(empty_deck("", true));
     if (auto issue = regenerate_names(decks, rules, max_deck_name_bytes))
         throw std::length_error(issue->message);
+    const auto& name = defaults.at(type == BlankType::station ? "stationName" : "shipName")
+                           .get_ref<const std::string&>();
     return {{"schema", active.at("schemaIds").at("blueprint")},
-        {"name", defaults.at(type == BlankType::station ? "stationName" : "shipName")},
+        {"name", detail::normalize_design_name(name)},
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};

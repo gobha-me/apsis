@@ -19,4 +19,5 @@ Result<ImportedDefinition> import_parsed_definition(const Json& input,
     const RulesSnapshot& rules, const SchemaSet& schemas,
     const Json& load_overrides, CarriedTotals* performance_totals = nullptr);
 std::size_t character_count(std::string_view utf8);
+std::string normalize_design_name(std::string_view utf8);
 } // namespace apsis::shipyard::detail
