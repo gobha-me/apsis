@@ -180,7 +180,7 @@ void check_input_work(const Json& input) {
             if (!deck.contains("modules") || !deck.at("modules").is_array()) continue;
             modules += deck.at("modules").size();
             if (modules > max_input_modules)
-                fail("render_resource_limit", "Input exceeds the renderer's operational module-entry limit.");
+                fail("render_resource_limit", "Input exceeds the renderer's operational module/hold-entry limit.");
             for (const auto& module : deck.at("modules"))
                 if (module.is_object() && module.contains("craft")) pending.push_back(&module.at("craft"));
         }

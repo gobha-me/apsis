@@ -8,12 +8,6 @@
 
 namespace apsis::shipyard {
 namespace {
-bool errors(const std::vector<Issue>& issues) {
-    return std::any_of(issues.begin(), issues.end(), [](const Issue& issue) {
-        return issue.severity == "error";
-    });
-}
-
 std::string docking_severity(const RulesSnapshot& rules) {
     const auto& validation = rules.data().at("validation");
     return validation.at("checks").at("docking").value(
@@ -45,7 +39,7 @@ void import_issues(std::vector<Issue>& issues, const std::vector<Issue>& source,
         detail::add_issue(issues, std::move(issue));
     }
     if (marker) {
-        detail::add_issue(issues, *marker);
+        detail::append_terminal_structure_issue(issues, *marker);
         throw detail::IssueLimitReached{};
     }
 }
@@ -127,7 +121,7 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
             detail::add_issue(issues, *marker);
             throw;
         }
-        checks["a"] = check(options.structural, !errors(structural_issues),
+        checks["a"] = check(options.structural, !detail::has_validation_failures(structural_issues),
                             {{"structuralIssues", structural_issues}});
         if (options.structural) import_issues(issues, structural_issues, "");
 
@@ -185,31 +179,32 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
             const auto max_length = docking.at("maxLengthM").get<double>();
             const auto deck_count = visitor_blueprint.at("decks").size();
             const auto max_decks = docking.at("maxDecks").get<std::size_t>();
+            const bool deck_count_fits = deck_count <= max_decks;
+            const bool width_length_fit = (width <= max_width && length <= max_length) ||
+                                          (length <= max_width && width <= max_length);
             data["hangar"] = {{"visitorWidthM", dimensions.at("widthM")},
                                {"visitorLengthM", dimensions.at("lengthM")}, {"visitorDeckCount", deck_count},
                                {"maxWidthM", docking.at("maxWidthM")}, {"maxLengthM", docking.at("maxLengthM")},
-                               {"maxDecks", max_decks}, {"deckCountFits", deck_count <= max_decks},
-                               {"widthLengthFit", nullptr}};
-            if (deck_count > max_decks) {
+                               {"maxDecks", max_decks}, {"deckCountFits", deck_count_fits},
+                               {"widthLengthFit", width_length_fit}};
+            if (!deck_count_fits) {
                 detail::add_issue(issues, {"dock_hangar_deck_limit", severity, "Visitor exceeds the hangar's rule-defined deck limit.",
                                   "/visitor/blueprint/decks", {{"actual", deck_count}, {"maximum", max_decks}}});
             }
-            hangar_fit = (width <= max_width && length <= max_length) ||
-                         (length <= max_width && width <= max_length);
-            data["hangar"]["widthLengthFit"] = hangar_fit;
-            if (!hangar_fit) {
+            if (!width_length_fit) {
                 detail::add_issue(issues, {"dock_hangar_size_limit", severity,
                     "Visitor exceeds the hangar envelope in all four allowed cardinal facings.",
                     "/visitor/blueprint/decks", {{"visitorWidthM", width}, {"visitorLengthM", length},
                                               {"maxWidthM", max_width}, {"maxLengthM", max_length}}});
             }
+            hangar_fit = deck_count_fits && width_length_fit;
         }
         data["pending"] = pending;
         const auto& measured_checks = data.at("checks");
         const bool failed_check = std::any_of(measured_checks.begin(), measured_checks.end(), [](const Json& value) {
             return value.at("enabled").get<bool>() && value.at("status") == "FAIL";
         });
-        const bool pass = !errors(issues) && !failed_check && !pending && hangar_fit;
+        const bool pass = !detail::has_validation_failures(issues) && !failed_check && !pending && hangar_fit;
         return envelope(rules, pass, std::move(issues), std::move(data));
     } catch (const detail::IssueLimitReached&) {
         return envelope(rules, false, std::move(issues), nullptr);

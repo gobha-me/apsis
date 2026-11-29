@@ -47,7 +47,7 @@ Json validate(std::string_view bytes, const RulesSnapshot& rules,
             else detail::add_issue(issues, issue);
         }
         if (terminal) {
-            detail::add_issue(issues, *terminal);
+            detail::append_terminal_structure_issue(issues, *terminal);
             // A source marker is terminal even if the combined list has room.
             return envelope(rules, false, std::move(issues), nullptr);
         }
@@ -55,9 +55,7 @@ Json validate(std::string_view bytes, const RulesSnapshot& rules,
         return envelope(rules, false, std::move(issues), nullptr);
     }
     sort_issues(issues);
-    const bool pass = std::none_of(issues.begin(), issues.end(), [](const Issue& issue) {
-        return issue.severity == "error";
-    });
+    const bool pass = !detail::has_validation_failures(issues);
     // Structural approval is explicit below; complete readiness still requires
     // perf()'s rule-defined performance checks. Never equate range with jumpReady.
     definition["validation"] = {{"ready", pass ? Json(nullptr) : Json(false)},

@@ -105,7 +105,7 @@ std::string severity_rule(const std::string& code) {
     // retaining precise, machine-readable issue codes for clients.
     if (code == "module_out_of_bounds" || code == "missing_floor" ||
         code == "module_overlap" || code == "unique_system" || code == "carried_fit" ||
-        code == "hold_open_column" || code == "hold_access" || code == "hold_hangar_overlap") {
+        hold_geometry_issue(code)) {
         return "invalid_blueprint";
     }
     return code;
@@ -518,10 +518,10 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
                     }
                     issue("carried_not_ready", "The carried craft has structural faults.", child_path, std::move(details));
                 }
-                // A child's structural errors use carried_not_ready's rule severity;
-                // its independent warnings still deserve their own precise paths.
                 for (const auto& child_issue : child.issues) {
-                    if (child_issue.severity != "error") add_issue(result.issues, child_issue);
+                    if (child_issue.severity != "error" || hold_geometry_issue(child_issue.code)) {
+                        add_issue(result.issues, child_issue);
+                    }
                 }
                 Coordinate min_x = grid_width, min_y = grid_height, max_x = -1, max_y = -1;
                 for (const auto& deck : craft.at("decks")) {

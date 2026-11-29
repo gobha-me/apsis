@@ -445,7 +445,7 @@ Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
         if (!performance_totals) {
             detail::add_issue(importer.issues, {"pending_validation", "warning", "Imported cached results are discarded; structural validation and readiness await issue #50.", "/validation", {{"issue", 50}}});
             detail::add_issue(importer.issues, {"pending_performance", "warning", "Performance is not evaluated by import or structural validation; call perf() for performance results.", "/derived", {{"issue", 51}, {"finding", "F20"}}});
-            detail::add_issue(importer.issues, {"pending_docking", "warning", "Port docking alignment awaits the F21 convention.", "/derived", {{"issue", 50}, {"findings", {"F21"}}}});
+            detail::add_issue(importer.issues, {"pending_docking", "warning", "Docking alignment awaits the F21 convention.", "/derived", {{"issue", 50}, {"findings", {"F21"}}}});
         }
         sort_issues(importer.issues);
         Json definition = {{"schema", rules.data().at("schemaIds").at("definition")}, {"blueprint", std::move(blueprint)},
