@@ -1,5 +1,4 @@
 #include "perf_calculation.hpp"
-#include "internal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,10 +33,10 @@ struct Calculator {
     Json drives = Json::array();
     double drive_cost = 0;
 
-    Calculator(const Json& input, const RulesSnapshot& active, const Json& current_loads)
+    Calculator(const Json& input, const Json& direct_totals, const RulesSnapshot& active)
         : snapshot(active), rules(active.data()),
-          blueprint(input.at("blueprint")), totals(input.at("derived")),
-          policy(rules.at("performance")), loads(current_loads) {
+          blueprint(input), totals(direct_totals),
+          policy(rules.at("performance")), loads(blueprint.at("loads")) {
         for (const auto& part : rules.at("parts")) {
             parts.emplace(part.at("id").get<std::string>(), &part);
         }
@@ -255,29 +254,31 @@ struct Calculator {
 };
 } // namespace
 
-Result<Json> calculate_performance(const Json& definition, const RulesSnapshot& rules,
-                                   const SchemaSet& schemas, const Json& loads) {
-    Calculator calculator(definition, rules, loads);
+Result<Json> calculate_performance(const Json& blueprint, const Json& totals,
+                                   const RulesSnapshot& rules, const CarriedTotals& carried_totals,
+                                   const std::string& blueprint_path) {
+    Calculator calculator(blueprint, totals, rules);
     try {
         auto performance = calculator.calculate();
         Json carried = Json::array();
         bool rejected_child = false;
         std::size_t child_index = 0;
-        const auto& decks = definition.at("blueprint").at("decks");
+        const auto& decks = blueprint.at("decks");
         for (std::size_t d = 0; d < decks.size(); ++d) {
             const auto& modules = decks[d].at("modules");
             for (std::size_t m = 0; m < modules.size(); ++m) {
                 const auto& module = modules[m];
                 if (!module.contains("craft") || module.at("craft").is_null()) continue;
-                const auto child_path = "/blueprint/decks/" + std::to_string(d) + "/modules/" + std::to_string(m) + "/craft";
+                const auto suffix = "/decks/" + std::to_string(d) + "/modules/" + std::to_string(m) + "/craft";
+                const auto child_path = "/blueprint" + suffix;
+                const auto totals_path = blueprint_path + suffix;
                 const auto output_path = "/performance/carriedCraft/" + std::to_string(child_index++) + "/performance";
-                auto imported = import_parsed_definition(module.at("craft"), rules, schemas, {});
+                auto calculated = calculate_performance(module.at("craft"), carried_totals.at(totals_path),
+                    rules, carried_totals, totals_path);
                 const auto append = [&](std::vector<Issue> child_issues) {
                     const Issue* truncated = nullptr;
                     for (auto& issue : child_issues) {
                         if (issue.code == "issues_truncated") { truncated = &issue; continue; }
-                        if (issue.code == "pending_validation" || issue.code == "pending_performance" ||
-                            issue.code == "pending_docking") continue;
                         if (issue.path.starts_with("/performance")) {
                             issue.path = output_path + issue.path.substr(std::string("/performance").size());
                         } else if (issue.path.starts_with("/blueprint")) {
@@ -298,10 +299,6 @@ Result<Json> calculate_performance(const Json& definition, const RulesSnapshot& 
                         throw IssueLimitReached{};
                     }
                 };
-                append(std::move(imported.issues));
-                if (!imported.ok()) { rejected_child = true; continue; }
-                const auto& child = imported.value->definition;
-                auto calculated = calculate_performance(child, rules, schemas, child.at("blueprint").at("loads"));
                 append(std::move(calculated.issues));
                 if (!calculated.ok()) { rejected_child = true; continue; }
                 carried.push_back({{"deck", d}, {"moduleId", module.at("id")},
