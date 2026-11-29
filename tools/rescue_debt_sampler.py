@@ -12,10 +12,10 @@ if __package__:
     from . import aggwide
     from .seed_runner import iter_seed_runs
 else:
-    # Support running this file directly from any working directory.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from tools import aggwide
-    from tools.seed_runner import iter_seed_runs
+    # Resolve sibling modules when the sampler runs directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import aggwide
+    from seed_runner import iter_seed_runs
 
 
 STYLES = aggwide.STYLES
