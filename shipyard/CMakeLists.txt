@@ -12,6 +12,22 @@ set_target_properties(shipyard-utf8proc PROPERTIES
   C_VISIBILITY_PRESET hidden)
 target_compile_definitions(shipyard-utf8proc PUBLIC UTF8PROC_STATIC)
 target_include_directories(shipyard-utf8proc SYSTEM PUBLIC vendor/utf8proc)
+
+# Hidden visibility protects shared builds. Prefix the upstream API as well so
+# an application's own utf8proc cannot satisfy Shipyard's static references or
+# collide with the bundled object. These definitions reach Shipyard through its
+# private link to this target and leave the pinned upstream files untouched.
+set(utf8proc_symbols
+  utf8class version unicode_version errmsg iterate codepoint_valid encode_char
+  get_property decompose_char decompose decompose_custom normalize_utf32
+  reencode grapheme_break_stateful grapheme_break tolower toupper totitle
+  islower isupper charwidth charwidth_ambiguous category category_string
+  map map_custom NFD NFC NFKD NFKC NFKC_Casefold free)
+foreach(symbol IN LISTS utf8proc_symbols)
+  target_compile_definitions(shipyard-utf8proc PUBLIC
+    "utf8proc_${symbol}=apsis_shipyard_utf8proc_${symbol}")
+endforeach()
+
 add_library(apsis-shipyard src/json.cpp src/schema.cpp src/rules.cpp src/import.cpp
   src/structure.cpp src/validate.cpp src/dock.cpp src/perf.cpp src/perf_calculation.cpp
   src/authoring.cpp src/name_text.cpp)
