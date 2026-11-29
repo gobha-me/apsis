@@ -95,10 +95,12 @@ void add_port_airlock_issues(std::vector<Issue>& issues, const Json& rules,
     const auto usable = [&](const detail::ModuleState* airlock) {
         return (airlock->reachable || !reachability_required) && (airlock->clear || !clearance_required);
     };
-    if (std::any_of(aligned_airlocks.begin(), aligned_airlocks.end(), usable)) return;
+    const bool has_usable_airlock = std::any_of(aligned_airlocks.begin(), aligned_airlocks.end(), usable);
+    const bool report_unreachable = !has_usable_airlock || !reachability_required;
+    const bool report_blocked = !has_usable_airlock || !clearance_required;
 
-    // Ordinary structural validation can allow an unaligned spare or omit a
-    // part's approach diagnostic. All aligned candidates have a structural fault here.
+    // Keep warnings at their configured severity. Candidate faults at error
+    // severity block docking only when every aligned airlock is unusable.
     for (const auto* airlock : aligned_airlocks) {
         const auto add_if_missing = [&](std::string code, std::string message) {
             const auto duplicate = [&](const Issue& issue) {
@@ -109,10 +111,10 @@ void add_port_airlock_issues(std::vector<Issue>& issues, const Json& rules,
                     airlock->path, {{"deck", airlock->deck}, {"moduleId", airlock->id}}));
             }
         };
-        if (!airlock->reachable) {
+        if (!airlock->reachable && report_unreachable) {
             add_if_missing("unreachable_component", "Crew cannot reach the aligned visitor airlock from a command station.");
         }
-        if (!airlock->clear) {
+        if (!airlock->clear && report_blocked) {
             add_if_missing("blocked_approach", "The aligned visitor airlock's outward approach is obstructed.");
         }
     }
@@ -205,7 +207,9 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
                 detail::add_issue(structural_issues, issue);
             }
             for (const auto& issue : visitor_structure.issues) detail::add_issue(structural_issues, issue);
-            if (options.structural) add_port_airlock_issues(structural_issues, rules.data(), aligned_airlocks);
+            if (options.structural && options.matchingAirlock) {
+                add_port_airlock_issues(structural_issues, rules.data(), aligned_airlocks);
+            }
         } catch (const detail::IssueLimitReached&) {
             if (options.structural) import_issues(issues, structural_issues, "");
             // Resource limits remain blocking when the diagnostic check is disabled.
