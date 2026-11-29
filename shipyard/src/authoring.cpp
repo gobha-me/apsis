@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace apsis::shipyard {
 namespace {
@@ -71,6 +72,10 @@ Result<Json> deck_limit(std::size_t requested, std::size_t bound) {
     return {std::nullopt, {std::move(issue)}};
 }
 
+Result<Json> input_byte_limit() {
+    return {std::nullopt, {detail::error("resource_limit", "JSON exceeds the operational byte limit.")}};
+}
+
 std::optional<Issue> check_name(const std::optional<std::string>& name,
                                 std::size_t index, const RulesSnapshot& rules) {
     if (!name) return std::nullopt;
@@ -91,18 +96,37 @@ std::optional<Issue> check_name(const std::optional<std::string>& name,
 
 Result<Json> finish(Json blueprint, const RulesSnapshot& rules,
                     const SchemaSet& schemas, InputLimits limits) {
-    const auto& stem = rules.data().at("defaults").at("deckName").get_ref<const std::string&>();
+    const std::string_view stem = rules.data().at("defaults").at("deckName").get_ref<const std::string&>();
     const auto maximum = rules.data().at("limits").at("maxDeckName").get<std::size_t>();
     auto& decks = blueprint.at("decks");
+    std::optional<std::size_t> remaining_bytes = limits.maxBytes;
+    std::vector<std::pair<std::size_t, GeneratedDeckName>> generated;
     for (std::size_t index = 0; index < decks.size(); ++index) {
-        if (!decks[index].value("nameGenerated", false)) continue;
-        const auto name = generated_name(stem, maximum, index);
+        auto& deck = decks[index];
+        if (!deck.value("nameGenerated", false)) continue;
+        // Once over budget, only the remaining levels need validation.
+        auto name = generated_name(remaining_bytes ? stem : std::string_view{}, maximum, index);
         if (!name) {
             return {std::nullopt, {detail::error("field_limit", "Generated deck level exceeds the active name character limit.",
                 "/blueprint/decks/" + std::to_string(index) + "/name")}};
         }
-        decks[index]["name"] = name->text();
+        if (!remaining_bytes) continue;
+        const auto bytes = name->encoded_size();
+        if (bytes > *remaining_bytes) {
+            remaining_bytes.reset();
+            continue;
+        }
+        *remaining_bytes -= bytes;
+        deck.at("name").get_ref<std::string&>().clear();
+        generated.emplace_back(index, std::move(*name));
     }
+    // Empty name placeholders account for their JSON quotes and all other
+    // blueprint data. Check the full edited size before building any labels.
+    if (!remaining_bytes ||
+        (!generated.empty() && canonical_json(blueprint).size() > *remaining_bytes))
+        return input_byte_limit();
+    for (const auto& [index, name] : generated)
+        decks[index]["name"] = name.text();
     // Recompute direct totals and all import diagnostics after editing. Existing
     // geometry/IDs and explicit labels are unchanged; validation remains public.
     return read_blueprint(canonical_json(blueprint), rules, schemas, limits);
