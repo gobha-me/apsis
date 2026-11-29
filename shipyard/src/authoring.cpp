@@ -124,13 +124,26 @@ std::optional<Issue> regenerate_names(Json& blueprint, const RulesSnapshot& rule
     return std::nullopt;
 }
 
-Result<Json> finish(Json blueprint, const RulesSnapshot& rules,
+Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
                     const SchemaSet& schemas, InputLimits limits) {
+    auto& blueprint = *source.value;
     if (auto issue = regenerate_names(blueprint, rules, limits.maxBytes))
         return {std::nullopt, {std::move(*issue)}};
-    // Recompute direct totals and all import diagnostics after editing. Existing
-    // geometry/IDs and explicit labels are unchanged; validation remains public.
-    return read_blueprint(canonical_json(blueprint), rules, schemas, limits);
+    auto edited = read_blueprint(canonical_json(blueprint), rules, schemas, limits);
+    if (!edited.ok()) return edited;
+
+    // A migration warning describes the source. Reimporting the edited v4
+    // blueprint recomputes its diagnostics but cannot reproduce that warning.
+    try {
+        for (auto& issue : source.issues) {
+            if (issue.code == "migration_note_limit")
+                detail::add_issue(edited.issues, std::move(issue));
+        }
+    } catch (const detail::IssueLimitReached&) {
+        edited.value.reset();
+    }
+    sort_issues(edited.issues);
+    return edited;
 }
 } // namespace
 
@@ -167,7 +180,7 @@ Result<Json> insert_deck(std::string_view bytes, std::size_t index,
     if (count >= maximum) return deck_limit(count + 1, maximum);
     if (auto issue = check_name(name, index, rules)) return {std::nullopt, {std::move(*issue)}};
     decks.insert(decks.begin() + static_cast<Json::difference_type>(index), empty_deck(name.value_or(""), !name));
-    return finish(std::move(*input.value), rules, schemas, limits);
+    return finish(std::move(input), rules, schemas, limits);
 }
 
 Result<Json> move_deck(std::string_view bytes, std::size_t from, std::size_t to,
@@ -181,7 +194,7 @@ Result<Json> move_deck(std::string_view bytes, std::size_t from, std::size_t to,
     Json moved = std::move(decks[from]);
     decks.erase(decks.begin() + static_cast<Json::difference_type>(from));
     decks.insert(decks.begin() + static_cast<Json::difference_type>(to), std::move(moved));
-    return finish(std::move(*input.value), rules, schemas, limits);
+    return finish(std::move(input), rules, schemas, limits);
 }
 
 Result<Json> remove_deck(std::string_view bytes, std::size_t index,
@@ -195,7 +208,7 @@ Result<Json> remove_deck(std::string_view bytes, std::size_t index,
     const auto minimum = rules.data().at("limits").at("minDecks").get<std::size_t>();
     if (count <= minimum) return deck_limit(count - 1, minimum);
     decks.erase(decks.begin() + static_cast<Json::difference_type>(index));
-    return finish(std::move(*input.value), rules, schemas, limits);
+    return finish(std::move(input), rules, schemas, limits);
 }
 
 Result<Json> rename_deck(std::string_view bytes, std::size_t index,
@@ -213,6 +226,6 @@ Result<Json> rename_deck(std::string_view bytes, std::size_t index,
     } else {
         decks[index]["nameGenerated"] = true;
     }
-    return finish(std::move(*input.value), rules, schemas, limits);
+    return finish(std::move(input), rules, schemas, limits);
 }
 } // namespace apsis::shipyard
