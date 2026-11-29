@@ -24,7 +24,7 @@ constexpr Color border{43, 64, 77, 255}, ink{230, 240, 245, 255};
 constexpr Color dark_ink{8, 16, 24, 255};
 constexpr int glyph_height = detail::render_font.front().size();
 constexpr RenderLimits hard_limits{};
-constexpr std::size_t max_input_modules = 4096, max_input_floors = 262144;
+constexpr std::size_t max_input_entries = 4096, max_input_floors = 262144;
 constexpr std::uint64_t max_grid_cells = 262144;
 
 struct RenderFailure { Issue issue; };
@@ -160,15 +160,17 @@ void check_input_work(const Json& input) {
     const Json* blueprint = &input;
     if (input.is_object() && input.contains("blueprint")) blueprint = &input.at("blueprint");
     std::vector<const Json*> pending{blueprint};
-    std::size_t modules = 0, floors = 0;
+    std::size_t entries = 0, floors = 0;
+    const char* entry_limit_message = "Input exceeds the renderer's operational module-entry limit.";
     while (!pending.empty()) {
         const auto& current = *pending.back();
         pending.pop_back();
         if (!current.is_object() || !current.contains("decks") || !current.at("decks").is_array()) continue;
-        if (const auto holds = current.find("holds"); holds != current.end() && holds->is_array()) {
-            modules += holds->size();
-            if (modules > max_input_modules)
-                fail("render_resource_limit", "Input exceeds the renderer's operational module/hold-entry limit.");
+        if (const auto holds = current.find("holds");
+            holds != current.end() && holds->is_array() && !holds->empty()) {
+            entry_limit_message = "Input exceeds the renderer's operational module/hold-entry limit.";
+            entries += holds->size();
+            if (entries > max_input_entries) fail("render_resource_limit", entry_limit_message);
         }
         for (const auto& deck : current.at("decks")) {
             if (!deck.is_object()) continue;
@@ -178,9 +180,8 @@ void check_input_work(const Json& input) {
                     fail("render_resource_limit", "Input exceeds the renderer's operational floor-entry limit.");
             }
             if (!deck.contains("modules") || !deck.at("modules").is_array()) continue;
-            modules += deck.at("modules").size();
-            if (modules > max_input_modules)
-                fail("render_resource_limit", "Input exceeds the renderer's operational module/hold-entry limit.");
+            entries += deck.at("modules").size();
+            if (entries > max_input_entries) fail("render_resource_limit", entry_limit_message);
             for (const auto& module : deck.at("modules"))
                 if (module.is_object() && module.contains("craft")) pending.push_back(&module.at("craft"));
         }

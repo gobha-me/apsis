@@ -35,7 +35,7 @@ inline bool hold_geometry_issue(std::string_view code) {
 
 inline bool has_validation_failures(const std::vector<Issue>& issues) {
     return std::any_of(issues.begin(), issues.end(), [](const Issue& issue) {
-        return issue.severity == "error" || hold_geometry_issue(issue.code);
+        return issue.severity == "error";
     });
 }
 
