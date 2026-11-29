@@ -1,14 +1,15 @@
 """Lock the legacy wide report used alongside the rescue-debt sampler."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-
-AGGWIDE = Path(__file__).resolve().parents[1] / "sim" / "tools" / "aggwide.py"
+ROOT = Path(__file__).resolve().parents[1]
+LEGACY_AGGWIDE = ROOT / "sim" / "tools" / "aggwide.py"
+SHARED_AGGWIDE = ROOT / "tools" / "aggwide.py"
 
 
 def career(style, tank, *, cleared=(), opened=-1, rescue=(), stuck=False, ledger=True):
@@ -24,7 +25,7 @@ def career(style, tank, *, cleared=(), opened=-1, rescue=(), stuck=False, ledger
 
 
 class WideReportTests(unittest.TestCase):
-    def test_legacy_cli_preserves_rows_counts_and_rounded_debt_flags(self):
+    def test_shared_cli_preserves_legacy_rows_counts_and_rounded_debt_flags(self):
         data = {
             "pilotYears": 240,
             "careers": [
@@ -43,20 +44,6 @@ class WideReportTests(unittest.TestCase):
                 career("careful", 6, cleared=(720,)),
             ],
         }
-        with tempfile.TemporaryDirectory(prefix="aggwide-") as directory:
-            root = Path(directory)
-            (root / "pilot_wide.json").write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, str(AGGWIDE)],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            output = json.loads((root / "agg_wide.json").read_text(encoding="utf-8"))
-
         empty = {
             "careers": 0,
             "rescues": 0,
@@ -119,11 +106,38 @@ class WideReportTests(unittest.TestCase):
             "forgetful/6": empty,
             "double agent/6": empty,
         }
+        reports = []
+        with tempfile.TemporaryDirectory(prefix="aggwide-") as directory:
+            for name, script in (
+                ("legacy", LEGACY_AGGWIDE),
+                ("shared", SHARED_AGGWIDE),
+            ):
+                output_dir = Path(directory) / name
+                output_dir.mkdir()
+                (output_dir / "pilot_wide.json").write_text(
+                    json.dumps(data), encoding="utf-8"
+                )
+                result = subprocess.run(
+                    [sys.executable, str(script)],
+                    cwd=output_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
+                raw_output = (output_dir / "agg_wide.json").read_bytes()
+                reports.append((result.stdout, raw_output))
+
+        legacy, shared = reports
+        self.assertEqual(shared, legacy)
+        stdout, raw_output = shared
+        output = json.loads(raw_output)
         self.assertEqual(list(output), list(expected))
         self.assertEqual(output, expected)
-        lines = result.stdout.splitlines()
+        lines = stdout.splitlines()
         self.assertEqual(lines[0], "careers 5 pilot-years 240")
-        self.assertIn("their age so far, a lower bound", result.stdout)
+        self.assertIn("their age so far, a lower bound", stdout)
         self.assertEqual(
             [tuple(line.split()[:2]) for line in lines if line.endswith(" FLAG")],
             [("crisis", "6"), ("crisis", "all")],
