@@ -196,6 +196,127 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
       require(item.at("severity") == "warning",
               "Active severity must be honored");
 }
+
+RulesSnapshot airlock_without_part_clearance(const RulesSnapshot &active,
+                                             const SchemaSet &schema) {
+  auto data = active.data();
+  for (auto &part : data.at("parts"))
+    if (part.at("id") == "airlock")
+      part["clearApproach"] = false;
+  auto loaded = load_rules(data.dump(), schema);
+  require(loaded.ok(), "The rules can omit the part-level clearance check");
+  return std::move(*loaded.value);
+}
+
+Json blocked_port_visitor() {
+  auto ship = visitor();
+  // A connected spur crosses the first airlock's y=5 approach at x=0.
+  // The immediately outward cell (1,5) and the y=7 and y=8 approaches stay open.
+  fill_rectangle(ship, 0, 3, 2, 1);
+  fill_rectangle(ship, 0, 4, 1, 2);
+  return ship;
+}
+
+void require_port_checks(const Json &report, bool pass, std::size_t aligned,
+                         std::string_view structural_status) {
+  const auto &data = report.at("data");
+  const auto &checks = data.at("checks");
+  require(report.at("pass") == pass &&
+              report.at("status") == (pass ? "PASS" : "FAIL") &&
+              data.at("pending") == false,
+          "Port docking has a definite outcome");
+  const auto &alignment = checks.at("c");
+  require(checks.at("a").at("status") == structural_status &&
+              checks.at("b").at("status") == "PASS" &&
+              alignment.at("status") == "PASS" &&
+              alignment.at("details").at("alignedAirlockCount") == aligned &&
+              checks.at("d").at("status") == "PASS" &&
+              !has_issue(report, "dock_no_matching_airlock"),
+          "The structural outcome is independent of alignment and host checks");
+}
+
+void require_airlock_issue(const Json &report, std::string_view code,
+                           std::string_view severity, std::size_t index,
+                           std::uint64_t id) {
+  const auto path =
+      "/visitor/blueprint/decks/0/modules/" + std::to_string(index);
+  const Json details = {{"deck", 0}, {"moduleId", id},
+                        {"rule", "/validation/checks/" + std::string(code)}};
+  const auto &check = report.at("data").at("checks").at("a");
+  const auto &structural = check.at("details").at("structuralIssues");
+  const auto matches = [&](const Json &item) {
+    return item.at("code") == code && item.at("path") == path;
+  };
+  for (const Json *issues : {&report.at("issues"), &structural}) {
+    const auto found = std::find_if(issues->begin(), issues->end(), matches);
+    require(found != issues->end() &&
+                std::count_if(issues->begin(), issues->end(), matches) == 1 &&
+                found->at("severity") == severity &&
+                found->at("details") == details,
+            "Expected one structural finding for " + std::string(code) +
+                " at " + path);
+  }
+}
+
+void spare_airlock_alignment_boundary(const RulesSnapshot &active,
+                                      const SchemaSet &schema) {
+  const auto docking_rules = airlock_without_part_clearance(active, schema);
+  const auto station = orthogonal_station();
+  auto ship = blocked_port_visitor();
+  add_module(ship, "airlock", 2, 8, 1); // Translates to (6,13), two cells away.
+  ship = aligned_visitor(std::move(ship));
+  const auto standalone = validate(ship.dump(), docking_rules, schema);
+  require(standalone.at("pass") == true &&
+              !has_issue(standalone, "blocked_approach"),
+          "The clear spare airlock satisfies standalone structural validation");
+
+  const auto blocked = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(blocked, false, 1, "FAIL");
+  require_airlock_issue(blocked, "blocked_approach", "error", 3, 4);
+
+  DockOptions options;
+  options.structural = false;
+  const auto disabled =
+      dock_at_port(station, ship, docking_rules, schema, options);
+  require_port_checks(disabled, true, 1, "DISABLED");
+  require(!has_issue(disabled, "blocked_approach"),
+          "Disabling structural validation suppresses the added finding");
+
+  ship["decks"][0]["modules"].back()["y"] = 12; // One cell from the port.
+  const auto reachable_spare = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(reachable_spare, true, 2, "PASS");
+  require(!has_issue(reachable_spare, "blocked_approach"),
+          "The later aligned airlock supplies both crew access and clearance");
+}
+
+void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) {
+  const auto docking_rules = airlock_without_part_clearance(active, schema);
+  auto ship = blocked_port_visitor();
+  const auto clear_id = add_module(ship, "airlock", 2, 7, 1);
+  // The clear airlock is one cell from the port but has three sealed inner
+  // neighbors. The right-side spare has both qualities and is out of range.
+  add_module(ship, "shuttleSeats", 2, 6);
+  add_module(ship, "shuttleSeats", 2, 8);
+  add_module(ship, "shuttleSeats", 3, 7);
+  add_module(ship, "airlock", 11, 5, 3);
+  ship = aligned_visitor(std::move(ship));
+
+  const auto station = orthogonal_station();
+  const auto split = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(split, false, 2, "FAIL");
+  require_airlock_issue(split, "unreachable_component", "error", 5, clear_id);
+  require_airlock_issue(split, "blocked_approach", "error", 3, 4);
+
+  auto data = docking_rules.data();
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The active reachability warning must load");
+  const auto warning = dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, "unreachable_component", "warning", 5, clear_id);
+  require(!has_issue(warning, "blocked_approach"),
+          "The clear candidate satisfies every error-level structural rule");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -309,5 +430,9 @@ int main(int argc, char **argv) {
             [&] { structural_airlock_fault(false, active, schema); });
   suite.run("visitor airlock clearance belongs to structural rule severity",
             [&] { structural_airlock_fault(true, active, schema); });
+  suite.run("only an aligned spare can substitute for a blocked port airlock",
+            [&] { spare_airlock_alignment_boundary(active, schema); });
+  suite.run("one aligned airlock must satisfy both active structural rules",
+            [&] { split_airlock_faults(active, schema); });
   return suite.finish();
 }
