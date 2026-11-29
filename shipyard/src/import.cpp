@@ -392,11 +392,39 @@ struct Importer {
         }
     }
 };
+
+void check_hold_integer_tokens(const Json& blueprint, const detail::RoundedFractions& rounded_fractions,
+                               const std::string& path, std::vector<Issue>& issues) {
+    if (const auto holds = blueprint.find("holds"); holds != blueprint.end()) {
+        for (std::size_t i = 0; i < holds->size(); ++i) {
+            for (const auto& [field, value] : holds->at(i).items()) {
+                if (std::binary_search(rounded_fractions.begin(), rounded_fractions.end(),
+                                       &value, std::less<const Json*>{})) {
+                    detail::add_issue(issues, error("schema_error", "Hold fields must be mathematical integers.",
+                        at(at(at(path, "holds"), std::to_string(i)), field)));
+                }
+            }
+        }
+    }
+    const auto& decks = blueprint.at("decks");
+    for (std::size_t d = 0; d < decks.size(); ++d) {
+        const auto& modules = decks.at(d).at("modules");
+        for (std::size_t m = 0; m < modules.size(); ++m) {
+            const auto craft = modules.at(m).find("craft");
+            if (craft != modules.at(m).end() && !craft->is_null()) {
+                const auto module_path = at(at(at(at(path, "decks"), std::to_string(d)), "modules"),
+                                            std::to_string(m));
+                check_hold_integer_tokens(*craft, rounded_fractions, at(module_path, "craft"), issues);
+            }
+        }
+    }
+}
 } // namespace
 
 Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
     const RulesSnapshot& rules, const SchemaSet& schemas,
-    const Json& load_overrides, CarriedTotals* performance_totals) {
+    const RoundedFractions& rounded_fractions, const Json& load_overrides,
+    CarriedTotals* performance_totals) {
     if (!input.is_object() || !input.contains("schema") || !input.at("schema").is_string()) {
         return {std::nullopt, {error("unsupported_schema", "An explicit supported blueprint or definition schema is required.", "/schema")}};
     }
@@ -412,8 +440,16 @@ Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
     Importer importer(rules, performance_totals);
     try {
         importer.report.sourceVersion = version;
-        Json blueprint = wrapped ? input.at("blueprint") : input;
         const auto blueprint_path = wrapped ? std::string("/blueprint") : std::string();
+        const auto& source = wrapped ? input.at("blueprint") : input;
+        if (!rounded_fractions.empty()) {
+            check_hold_integer_tokens(source, rounded_fractions, blueprint_path, importer.issues);
+            if (!importer.issues.empty()) {
+                sort_issues(importer.issues);
+                return {std::nullopt, std::move(importer.issues)};
+            }
+        }
+        Json blueprint = source;
         importer.normalize(blueprint, 0, blueprint_path, version);
         importer.report.rulesIdentityChanged = version == 3 || (wrapped &&
             (input.at("rulesVersion") != rules.version() || input.at("rulesSha256") != rules.sha256() || input.at("rules") != rules.data()));
@@ -462,8 +498,9 @@ Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
 
 Result<ImportedDefinition> import_definition(std::string_view bytes, const RulesSnapshot& rules,
                                              const SchemaSet& schemas, InputLimits limits) {
-    auto parsed = parse_json(bytes, limits);
+    detail::RoundedFractions rounded_fractions;
+    auto parsed = detail::parse_definition_json(bytes, limits, rounded_fractions);
     if (!parsed.ok()) return {std::nullopt, std::move(parsed.issues)};
-    return detail::import_parsed_definition(*parsed.value, rules, schemas, {});
+    return detail::import_parsed_definition(*parsed.value, rules, schemas, rounded_fractions, {});
 }
 } // namespace apsis::shipyard
