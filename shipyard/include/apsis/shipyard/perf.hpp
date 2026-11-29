@@ -15,7 +15,8 @@ enum class BlankType { ship, station };
 // An empty blueprint using active defaults and the minimum deck count. This
 // authoring source does not imply structural approval or assign F20 values.
 // Generated deck names use the active deckName and their one-based level.
-// Throws std::length_error if the levels or allocation exceed their limits.
+// Throws std::length_error if a level exceeds the active name limit, there are
+// more than 4,096 decks, or encoded deck name contents exceed 8 MiB in total.
 Json blank_blueprint(const RulesSnapshot& rules, BlankType type = BlankType::ship);
 
 // DESIGN.md result envelope, including a freshly normalized definition and
