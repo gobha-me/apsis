@@ -136,7 +136,8 @@ Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
     try {
         for (auto& issue : source.issues) {
             if (issue.code == "migration_note_limit") {
-                issue.message = "Existing migration notes were preserved. Call import_definition "
+                issue.message = "This warning's path refers to the blueprint before the deck edit. "
+                                "Existing migration notes were preserved. Call import_definition "
                                 "with the original source for the full migration report.";
                 detail::add_issue(edited.issues, std::move(issue));
             }
