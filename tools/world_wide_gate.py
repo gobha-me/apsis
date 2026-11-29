@@ -13,7 +13,13 @@ import time
 if __package__:
     from .seed_runner import wilson_bounds
 else:
-    from seed_runner import wilson_bounds
+    # The CLI must keep the checkout unchanged when loading the shared helper.
+    previous_dont_write_bytecode = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        from seed_runner import wilson_bounds
+    finally:
+        sys.dont_write_bytecode = previous_dont_write_bytecode
 
 
 REPO = Path(__file__).resolve().parents[1]
