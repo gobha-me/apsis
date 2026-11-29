@@ -133,11 +133,11 @@ are exposed**, so it cannot independently confirm all 1,000 individual
 records. That missing hook is reported rather than fabricating records.
 
 Issue #1 / PR #3's seed-runner scaffolding is already on `main` (see
-[seed-runner.md](seed-runner.md)). The local Wilson helper follows its public
-interval object shape (`method`, `confidence`, `lower`, `upper`), adding `z`
-to make the legacy constant explicit. A later integration can compose the
-statistics helper while preserving `z = 1.96`; the aggregate binary still
-cannot implement the runner's individual-seed outcome hook yet.
+[seed-runner.md](seed-runner.md)). The gate uses the seed runner's shared
+`wilson_bounds` calculation with the legacy `z = 1.96`. It reports `method`,
+`confidence`, `lower`, and `upper`, plus `z` to record the critical value.
+The binary still exposes aggregate results only, so the adapter cannot use
+the seed runner's individual-seed outcome hook.
 
 Hooks: `sim/tools/world_wide.cpp`, `sim/gates_l2.sh`, `sim/world_wide_l2.json`
 (schema context), `sim/world_wide_l3.txt` (historical explanation), and
