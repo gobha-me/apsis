@@ -1,7 +1,9 @@
 #include "test_support.hpp"
 
 #include <apsis/shipyard/perf.hpp>
+#include <apsis/shipyard/validator.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -199,6 +201,76 @@ int main() {
     blueprint["name"] = name + "x";
     rejected_name(blueprint, narrow, schema);
     rejected_name(wrapper, narrow, schema, "/blueprint/name");
+  });
+
+  suite.run("active grapheme cap overrides the v4 definition's rules", [&] {
+    const auto narrower = cap(active, schema, 79);
+    const auto wider = cap(active, schema, 81);
+    // Five clusters. A letter with an Arabic prepend character, a consonant
+    // with an Indic spacing mark, a decomposed accent, a ZWJ emoji, and a flag.
+    const auto name = repeat("\u0600A\u0915\u0903e\u0301"
+                             "\U0001F469\U0001F3FD\u200D\U0001F680"
+                             "\U0001F1FA\U0001F1F8",
+                             16);
+    const auto original = import_definition(blank().dump(), narrower, schema);
+    require(original.ok(), "v4 definition under the narrower cap must import");
+    auto wrapper = original.value->definition;
+    wrapper["blueprint"]["name"] = name;
+    rejected_name(wrapper, narrower, schema, "/blueprint/name");
+
+    for (const bool escape_unicode : {false, true}) {
+      const auto imported = import_definition(
+          wrapper.dump(-1, ' ', escape_unicode), active, schema);
+      require(imported.ok(), "an 80-cluster v4 name must fit the active cap");
+      const auto &definition = imported.value->definition;
+      require(definition.at("blueprint").at("name") == name,
+              "literal and escaped JSON must preserve the same UTF-8 name");
+      require(imported.value->migration.rulesIdentityChanged &&
+                  definition.at("rulesSha256") == active.sha256(),
+              "import must report and apply the active rules identity");
+    }
+
+    auto blueprint = blank();
+    blueprint["name"] = name + "x";
+    const auto wide_export = import_definition(blueprint.dump(), wider, schema);
+    require(wide_export.ok(), "an 81-cluster name must fit the wider rules");
+    rejected_name(wide_export.value->definition, active, schema,
+                  "/blueprint/name");
+  });
+
+  suite.run("validation and performance preserve keycap emoji at the cap", [&] {
+    const auto imported = import_definition(
+        read("fixtures/v3/apsis-wren-definition-v3.json"), active, schema);
+    require(imported.ok(), "Wren must import as a v4 definition");
+    auto wrapper = imported.value->definition;
+    // Digit, emoji variation selector, and combining keycap form one cluster.
+    const std::string keycap = "1\uFE0F\u20E3";
+    const auto name = repeat(keycap, 80);
+    wrapper["blueprint"]["name"] = name;
+    const auto at_limit = wrapper.dump();
+    for (const auto &report : {validate(at_limit, active, schema),
+                               perf(at_limit, active, schema)}) {
+      const auto &data = report.at("data");
+      require(data.is_object() &&
+                  data.at("definition").at("blueprint").at("name") == name,
+              "result must preserve the 80-cluster name: " +
+                  report.at("operation").dump());
+    }
+
+    wrapper["blueprint"]["name"] = name + keycap;
+    const auto over_limit = wrapper.dump();
+    for (const auto &report : {validate(over_limit, active, schema),
+                               perf(over_limit, active, schema)}) {
+      const auto &issues = report.at("issues");
+      require(report.at("status") == "FAIL" && report.at("data").is_null() &&
+                  std::any_of(issues.begin(), issues.end(), [](const Json &item) {
+                    return item.at("code") == "field_limit" &&
+                           item.at("severity") == "error" &&
+                           item.at("path") == "/blueprint/name";
+                  }),
+              "result must reject the 81-cluster name: " +
+                  report.at("operation").dump());
+    }
   });
 
   suite.run("active caps 3 and 100 govern names and both design defaults", [&] {
