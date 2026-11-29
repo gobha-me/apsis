@@ -90,21 +90,10 @@ std::optional<Issue> check_name(const std::optional<std::string>& name,
     return std::nullopt;
 }
 
-std::optional<Issue> regenerate_names(Json& blueprint, const RulesSnapshot& rules,
-                                      std::size_t max_bytes) {
+std::optional<Issue> regenerate_names(Json& decks, const RulesSnapshot& rules,
+                                      std::size_t remaining_bytes) {
     const auto& stem = rules.data().at("defaults").at("deckName").get_ref<const std::string&>();
     const auto maximum = rules.data().at("limits").at("maxDeckName").get<std::size_t>();
-    auto& decks = blueprint.at("decks");
-
-    // Count the exact compact JSON overhead with empty generated names. Each
-    // replacement adds only the encoded contents between the existing quotes.
-    for (auto& deck : decks) {
-        if (deck.value("nameGenerated", false)) deck.at("name").get_ref<std::string&>().clear();
-    }
-    const auto base_bytes = canonical_json(blueprint).size();
-    if (base_bytes > max_bytes)
-        return detail::error("resource_limit", "JSON exceeds the operational byte limit.");
-    auto remaining_bytes = max_bytes - base_bytes;
 
     std::vector<std::pair<std::size_t, GeneratedDeckName>> names;
     for (std::size_t index = 0; index < decks.size(); ++index) {
@@ -127,7 +116,17 @@ std::optional<Issue> regenerate_names(Json& blueprint, const RulesSnapshot& rule
 Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
                     const SchemaSet& schemas, InputLimits limits) {
     auto& blueprint = *source.value;
-    if (auto issue = regenerate_names(blueprint, rules, limits.maxBytes))
+    auto& decks = blueprint.at("decks");
+    // Budget the edited document with empty generated names. Each replacement
+    // adds only the encoded contents between the existing quotes.
+    for (auto& deck : decks) {
+        if (deck.value("nameGenerated", false)) deck.at("name").get_ref<std::string&>().clear();
+    }
+    const auto base_bytes = canonical_json(blueprint).size();
+    if (base_bytes > limits.maxBytes) {
+        return {std::nullopt, {detail::error("resource_limit", "JSON exceeds the operational byte limit.")}};
+    }
+    if (auto issue = regenerate_names(decks, rules, limits.maxBytes - base_bytes))
         return {std::nullopt, {std::move(*issue)}};
     auto edited = read_blueprint(canonical_json(blueprint), rules, schemas, limits);
     if (!edited.ok()) return edited;
@@ -136,8 +135,11 @@ Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
     // blueprint recomputes its diagnostics but cannot reproduce that warning.
     try {
         for (auto& issue : source.issues) {
-            if (issue.code == "migration_note_limit")
+            if (issue.code == "migration_note_limit") {
+                issue.message = "Existing migration notes were preserved. Call import_definition "
+                                "with the original source for the full migration report.";
                 detail::add_issue(edited.issues, std::move(issue));
+            }
         }
     } catch (const detail::IssueLimitReached&) {
         edited.value.reset();
@@ -152,20 +154,20 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
     const auto& defaults = active.at("defaults");
     const auto& limits = active.at("limits");
     constexpr std::size_t max_generated_decks = 4096;
+    constexpr std::size_t max_deck_name_bytes = 8 * 1024 * 1024;
     const auto deck_count = limits.at("minDecks").get<std::size_t>();
     if (deck_count > max_generated_decks)
         throw std::length_error("Blank blueprint exceeds the operational deck allocation limit.");
     Json decks = Json::array();
     for (std::size_t index = 0; index < deck_count; ++index)
         decks.push_back(empty_deck("", true));
-    Json blueprint = {{"schema", active.at("schemaIds").at("blueprint")},
+    if (auto issue = regenerate_names(decks, rules, max_deck_name_bytes))
+        throw std::length_error(issue->message);
+    return {{"schema", active.at("schemaIds").at("blueprint")},
         {"name", defaults.at(type == BlankType::station ? "stationName" : "shipName")},
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
-    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes))
-        throw std::length_error(issue->message);
-    return blueprint;
 }
 
 Result<Json> insert_deck(std::string_view bytes, std::size_t index,
