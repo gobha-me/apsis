@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 
+#include <apsis/shipyard/authoring.hpp>
 #include <apsis/shipyard/perf.hpp>
 #include <apsis/shipyard/validator.hpp>
 
@@ -82,6 +83,8 @@ int main() {
       {"emoji modifier", "\U0001F44D\U0001F3FD"},
       {"ZWJ family", "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"},
       {"regional indicator pair", "\U0001F1FA\U0001F1F8"},
+      {"England subdivision flag", "\U0001F3F4\U000E0067\U000E0062\U000E0065"
+                                   "\U000E006E\U000E0067\U000E007F"},
       {"Indic conjunct", "\u0915\u094D\u0937"},
       {"Hangul syllable", "\u1100\u1161\u11A8"},
       {"composed acute", "\u00E9"}};
@@ -203,6 +206,29 @@ int main() {
     rejected_name(wrapper, narrow, schema, "/blueprint/name");
   });
 
+  suite.run("v3 carried craft names obey the active cap during migration", [&] {
+    const auto narrow = cap(active, schema, 2);
+    auto wrapper = Json::parse(
+        read("fixtures/v3/apsis-kestrel-tender-definition-v3.json"));
+    const Json::json_pointer craft_path("/blueprint/decks/1/modules/10/craft");
+    const std::string name = "e\u0301\U0001F469\U0001F3FD\u200D\U0001F680";
+    wrapper["blueprint"]["name"] = "KT";
+    wrapper.at(craft_path)["name"] = name;
+
+    const auto imported = import_definition(wrapper.dump(), narrow, schema);
+    require(imported.ok(), "v3 craft at the active cap must migrate: " +
+                               Json(imported.issues).dump());
+    const auto &definition = imported.value->definition;
+    const auto &craft = definition.at(craft_path);
+    require(craft.at("schema") == "apsis-shipyard-v4" && craft.at("name") == name,
+            "migration must preserve the exact carried name in the v4 craft");
+    require(definition.at("derived").at("carriedCraft").at(0).at("name") == name,
+            "the carried craft summary must use the migrated name bytes");
+
+    wrapper.at(craft_path)["name"] = name + "x";
+    rejected_name(wrapper, narrow, schema, craft_path.to_string() + "/name");
+  });
+
   suite.run("active grapheme cap overrides the v4 definition's rules", [&] {
     const auto narrower = cap(active, schema, 79);
     const auto wider = cap(active, schema, 81);
@@ -271,6 +297,27 @@ int main() {
               "result must reject the 81-cluster name: " +
                   report.at("operation").dump());
     }
+  });
+
+  suite.run("deck rename preserves the design name under the active cap", [&] {
+    const auto narrow = cap(active, schema, 2);
+    auto blueprint = blank();
+    const std::string name = "\U0001F1FA\U0001F1F8e\u0301";
+    blueprint["name"] = name;
+    const auto imported = import_definition(blueprint.dump(), narrow, schema);
+    require(imported.ok(), "design at the active cap must import");
+    auto wrapper = imported.value->definition;
+
+    const auto renamed = rename_deck(wrapper.dump(), 0, "Bridge", narrow, schema);
+    require(renamed.ok(), "deck rename at the active design cap must succeed");
+    require(renamed.value->at("name") == name &&
+                renamed.value->at("decks").at(0).at("name") == "Bridge",
+            "the deck edit must preserve the exact design name bytes");
+
+    wrapper["blueprint"]["name"] = name + "x";
+    const auto over = rename_deck(wrapper.dump(), 0, "Bridge", narrow, schema);
+    require(!over.ok() && issue(over.issues, "field_limit", "/blueprint/name"),
+            "deck rename must fail at the over-limit design name");
   });
 
   suite.run("active caps 3 and 100 govern names and both design defaults", [&] {
