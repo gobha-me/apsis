@@ -9,12 +9,12 @@ import subprocess
 import sys
 
 if __package__:
-    from sim.tools import aggwide
-    from tools.seed_runner import iter_seed_runs
+    from . import aggwide
+    from .seed_runner import iter_seed_runs
 else:
     # Support running this file directly from any working directory.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from sim.tools import aggwide
+    from tools import aggwide
     from tools.seed_runner import iter_seed_runs
 
 
