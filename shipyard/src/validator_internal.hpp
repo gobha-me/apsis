@@ -18,6 +18,7 @@ struct ModuleState {
     std::string path;
     std::int64_t x = 0, y = 0, width = 0, height = 0;
     int dx = 0, dy = 0;
+    bool missing_floor = false;
     bool reachable = false;
     bool exterior = false;
     bool clear = false;

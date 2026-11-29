@@ -18,15 +18,15 @@ using Node = std::tuple<std::size_t, Coordinate, Coordinate>;
 using Cells = std::set<Cell>;
 using ComponentLabels = std::map<Cell, std::size_t>;
 
-constexpr std::size_t max_hold_work = 1'000'000;
+constexpr std::uint64_t max_hold_work = 1'000'000;
 struct HoldWorkLimitReached {
     std::string path;
 };
 
 struct HoldWork {
-    std::size_t remaining = max_hold_work;
+    std::uint64_t remaining = max_hold_work;
 
-    void charge(std::size_t units, const std::string& path) {
+    void charge(std::uint64_t units, const std::string& path) {
         if (std::min(units, remaining) != units) throw HoldWorkLimitReached{path};
         remaining -= units;
     }
@@ -140,11 +140,11 @@ Rectangle approach(const ModuleState& module, Coordinate width, Coordinate heigh
             std::max(Coordinate{0}, height - module.y - module.height)};
 }
 
-bool has_errors(const std::vector<Issue>& issues) {
-    return std::any_of(issues.begin(), issues.end(), [](const Issue& issue) {
-        return issue.severity == "error";
-    });
-}
+bool has_errors(const std::vector<Issue>& issues);
+
+void cover_part(Cells& covered, const Rectangle& hold, const Rectangle& part,
+                HoldWork& work, const std::string& path);
+
 StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& snapshot,
                                   const std::string& path, ValidationOptions options,
                                   HoldWork& hold_work) {
@@ -205,7 +205,7 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
 
             // A missing floor is a hull fault, not an invitation to synthesize one.
             for (const auto index : deck_modules[d]) {
-                const auto& module = result.modules[index];
+                auto& module = result.modules[index];
                 const auto rectangle = footprint(module);
                 if (rectangle.x + rectangle.w > grid_width || rectangle.y + rectangle.h > grid_height) {
                     issue("module_out_of_bounds", "The rotated part footprint extends beyond the active grid.",
@@ -213,10 +213,10 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
                 }
                 std::size_t supported = 0;
                 for (const auto& cell : floors[d]) if (rectangle.contains(cell)) ++supported;
-                // Rule grids can exceed 32-bit dimensions. Do not enumerate absent
-                // footprint cells or allocate a dense grid based on their bounds.
-                if (static_cast<Coordinate>(supported) / rectangle.w != rectangle.h ||
-                    static_cast<Coordinate>(supported) % rectangle.w != 0) {
+                // Supported parts on upper hold decks already have obstructing floors.
+                module.missing_floor = static_cast<Coordinate>(supported) / rectangle.w != rectangle.h ||
+                                       static_cast<Coordinate>(supported) % rectangle.w != 0;
+                if (module.missing_floor) {
                     issue("missing_floor", "Every part footprint cell requires an existing hull floor.",
                           module.path, module_details(module));
                 }
@@ -286,22 +286,22 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
                     Cells covered;
                     std::vector<std::set<std::size_t>> routes;
                     for (auto d = first; d <= last; ++d) {
-                        // Charge sparse floor scans and all module comparisons, including
-                        // the two later face and clearance queries for each module.
+                        // Charge floor scans, module footprints, and the later face and
+                        // clearance queries. Only the intervening decks can close the column.
                         hold_work.charge(1, holds_path);
                         hold_work.charge(floors[d].size(), holds_path);
                         hold_work.charge(3 * deck_modules[d].size(), holds_path);
                         deck_holds[d].push_back(&std::get<0>(position->first));
                         for (const auto index : deck_modules[d]) {
                             const auto& module = result.modules[index];
+                            const auto part = footprint(module);
+                            if (!intersects(rectangle, part)) continue;
+                            if (d != first && module.missing_floor)
+                                cover_part(covered, rectangle, part, hold_work, holds_path);
                             if (module.part->contains("docking") &&
-                                module.part->at("docking").at("kind") == "hangar" &&
-                                intersects(rectangle, footprint(module))) {
+                                module.part->at("docking").at("kind") == "hangar")
                                 checks.overlaps.push_back(index);
-                            }
                         }
-                        // The bottom floor is excluded. One coordinate absent from
-                        // every intervening floor plane keeps the column open.
                         if (d != first) {
                             hold_work.charge(floors[d].size(), holds_path);
                             for (const auto& cell : floors[d])
@@ -337,7 +337,7 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
                 if (checks.closed_column || !checks.access || !checks.overlaps.empty()) {
                     const auto hold_path = holds_path + "/" + std::to_string(i);
                     if (checks.closed_column) {
-                        issue("hold_open_column", "The hold needs one open column through every intervening floor plane.",
+                        issue("hold_open_column", "The hold needs one column clear of parts and floors on every intervening deck.",
                               hold_path, {{"firstDeck", first}, {"lastDeck", last}});
                     }
                     if (!checks.access) {
@@ -566,6 +566,26 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
     }
     sort_issues(result.issues);
     return result;
+}
+
+bool has_errors(const std::vector<Issue>& issues) {
+    return std::any_of(issues.begin(), issues.end(), [](const Issue& issue) {
+        return issue.severity == "error";
+    });
+}
+
+void cover_part(Cells& covered, const Rectangle& hold, const Rectangle& part,
+                HoldWork& work, const std::string& path) {
+    const auto left = std::max(hold.x, part.x);
+    const auto top = std::max(hold.y, part.y);
+    const auto right = std::min(hold.x + hold.w, part.x + part.w);
+    const auto bottom = std::min(hold.y + hold.h, part.y + part.h);
+    // The intersection is inside the rule grid, and the caller charged its first cell.
+    const auto area = static_cast<std::uint64_t>(right - left) * static_cast<std::uint64_t>(bottom - top);
+    work.charge(area - 1, path);
+    for (auto x = left; x < right; ++x) {
+        for (auto y = top; y < bottom; ++y) covered.emplace(x, y);
+    }
 }
 } // namespace
 
