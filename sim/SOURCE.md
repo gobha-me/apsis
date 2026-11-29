@@ -11,9 +11,11 @@
 A later layer 4b or jump-bubble zip should replace `sim/` wholesale; keep or
 refresh this manifest.
 
-In this checkout, `sim/tools/aggwide.py` launches the wide report maintained in
-the repository's top-level `tools/aggwide.py`. A refresh can replace the launcher
-along with the rest of `sim/`.
+The checkout's wide-report command runs the top-level `tools/aggwide.py`, which
+shares debt aggregation with the rescue-debt sampler and remains available
+after a wholesale `sim/` refresh. The imported `sim/tools/aggwide.py` is the
+self-contained report for standalone simulation exports. When replacing
+`sim/`, retain the checkout command in the wide-report instructions.
 
 CI builds the native C++23 targets outside this tree. It runs the native
 layer-1 `gates` binary from `gates.sh` with the bundled `ref/vectors.txt` and

@@ -134,10 +134,13 @@ They use 360 days per year, median p50, and nearest-rank p90 (`ceil(0.9 * count)
 using a one-based rank). Empty sampler groups have zero counts and `null`
 quantiles in JSON, rendered as `n/a` in Markdown. The sampler includes zero-day
 open episodes and reports the requested horizon. The wide report retains its
-historical open-age threshold of one day and its 40-year caption.
+historical count of strictly positive open ages and its 40-year caption.
 
-Run `python3 /path/to/apsis/tools/aggwide.py` from the directory containing
-`pilot_wide.json` to use the shared wide report after a `sim/` refresh.
+From `sim/` in an Apsis checkout, run `python3 ../tools/aggwide.py` after
+generating `pilot_wide.json`. You can also run
+`python3 /path/to/apsis/tools/aggwide.py` from any directory containing that
+input, including after a `sim/` refresh. Standalone simulation exports bundle
+their own report at `tools/aggwide.py`.
 
 ## Imported hooks and follow-up work
 

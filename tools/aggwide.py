@@ -20,13 +20,12 @@ def career_group(careers, style, tank):
     ]
 
 
-def debt_durations(careers, *, minimum_open_days=0):
+def debt_durations(careers, *, include_zero_day_open_ages=True):
     """Return completed durations and open-age lower bounds separately."""
     cleared = [days for career in careers for days in career["debtClear"]]
+    open_ages = (career["debtOpen"] for career in careers)
     opened = [
-        career["debtOpen"]
-        for career in careers
-        if career["debtOpen"] >= minimum_open_days
+        age for age in open_ages if age > 0 or (include_zero_day_open_ages and age == 0)
     ]
     return cleared, opened
 
@@ -57,8 +56,7 @@ def main():
     for style in (*STYLES, *LAW_STYLES):
         for tank in (*TANKS, "all") if style in STYLES else (6,):
             group = career_group(careers, style, tank)
-            # Keep the historical wide report's count for zero-day ages.
-            cleared, opened = debt_durations(group, minimum_open_days=1)
+            cleared, opened = debt_durations(group, include_zero_day_open_ages=False)
             days = cleared + opened
             stats = quantiles(days)
             row = {
