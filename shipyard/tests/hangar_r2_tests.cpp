@@ -289,6 +289,41 @@ int main() {
     check_envelope(dock_with_warning(9, 9), 2, 10, 9, 9, "warning");
   });
 
+  suite.run("hangar size rejection preserves independent F21 alignment", [&] {
+    auto changed = with_hangar_limits(active, schema, 6, 9).data();
+    changed["validation"]["checks"]["docking"]["severity"] = "warning";
+    const auto configured = load_rules(changed.dump(), schema);
+    require(configured.ok(), "warning docking severity must load");
+
+    const auto without_matching = dock(anchorage.dump(), 1, 15, skiff.dump(),
+                                       *configured.value, schema, options);
+    check_envelope(without_matching, 6, 10, 6, 9, "warning");
+    require(!has_issue(without_matching, "pending_F21"),
+            "the oversize report must omit F21 when matching is disabled");
+
+    auto matching_options = options;
+    matching_options.matchingAirlock = true;
+    const auto with_matching = dock(anchorage.dump(), 1, 15, skiff.dump(),
+                                    *configured.value, schema, matching_options);
+    const auto &data = with_matching.at("data");
+    require(with_matching.at("status") == "FAIL" &&
+                with_matching.at("pass") == false && data.at("pending") == true,
+            "the oversize visitor must remain uncertified with alignment pending");
+    require(data.at("hangar") == without_matching.at("data").at("hangar") &&
+                find_issue(with_matching, "dock_hangar_size_limit") ==
+                    find_issue(without_matching, "dock_hangar_size_limit") &&
+                !has_issue(with_matching, "pending_F19"),
+            "pending alignment must preserve the measured cardinal size warning");
+    const auto &matching = data.at("checks").at("c");
+    const auto &pending = find_issue(with_matching, "pending_F21");
+    require(matching.at("enabled") == true &&
+                matching.at("status") == "PENDING" &&
+                pending.at("severity") == "warning" &&
+                pending.at("path") == "/visitor/blueprint/decks" &&
+                pending.at("details") == Json{{"finding", "F21"}, {"check", "c"}},
+            "the compatible airlock must retain the structured F21 finding");
+  });
+
   suite.run("warning severity still enforces the independent visitor deck cap",
             [&] {
     auto ship = skiff.at("blueprint");

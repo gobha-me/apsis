@@ -64,6 +64,17 @@ void fill(Json &design, int deck, int x, int y, int w, int h) {
     for (int b = y; b < y + h; ++b)
       design["decks"][deck]["floors"][std::to_string(a) + "," + std::to_string(b)] = true;
 }
+
+std::string with_raw_number(const Json &input, std::string_view token) {
+  constexpr std::string_view marker = "\"__raw_number__\"";
+  auto bytes = input.dump();
+  const auto offset = bytes.find(marker);
+  require(offset != std::string::npos &&
+              bytes.find(marker, offset + marker.size()) == std::string::npos,
+          "Fixture must have exactly one raw number placeholder");
+  bytes.replace(offset, marker.size(), token);
+  return bytes;
+}
 } // namespace
 
 int main() {
@@ -216,6 +227,67 @@ int main() {
       }
     }
   });
+  suite.run("raw hold numbers must be mathematically integral before binary64 rounding", [&] {
+    struct HoldNumber {
+      const char *field;
+      std::string_view integer;
+      std::string_view rounded_fraction;
+    };
+    constexpr HoldNumber cases[] = {
+        {"x", "8.000", "8.0000000000000001"},
+        {"y", "500e-2", "4.99999999999999999"},
+        {"w", "0.0300E+2", "0.030000000000000001E+2"},
+        {"h", "400e-2", "39999999999999999999e-19"},
+        {"firstDeck", "-0e-400", "1e-400"},
+        {"lastDeck", "200.00e-2", "2.0000000000000001"},
+    };
+    const auto design = volume();
+    for (const auto &[field, integer, rounded_fraction] : cases) {
+      auto staged = design;
+      staged["holds"][0][field] = "__raw_number__";
+      const auto loaded = import_definition(with_raw_number(staged, integer), active, schema);
+      require(loaded.ok() && loaded.value->definition.at("blueprint").at("holds") == design.at("holds"),
+              "An alternate spelling of an exact hold integer preserves its value: " + std::string(field));
+
+      const auto rejected = import_definition(with_raw_number(staged, rounded_fraction), active, schema);
+      require(!rejected.ok() && issue(rejected.issues, "schema_error", "/holds/0/" + std::string(field)),
+              "A fractional token that rounds to the same value must be rejected at the field: " + std::string(field));
+    }
+
+    // Load fractions keep their existing numeric policy, including values
+    // close enough to one to round to it in binary64.
+    auto staged = design;
+    staged["loads"]["cargo"] = "__raw_number__";
+    const auto report = validate(with_raw_number(staged, "0.99999999999999999"), active, schema);
+    require(report.at("pass") == true &&
+                report.at("data").at("definition").at("blueprint").at("loads").at("cargo") == 1,
+            "The hold integer check must leave valid non-hold fractions alone");
+  });
+  suite.run("rounded hold fraction keeps its wrapped carried path in public operations", [&] {
+    auto child = volume();
+    child["buildType"] = "ship";
+    child["holds"] = std::vector<Json>(8, hold());
+    child["holds"][1]["lastDeck"] = "__raw_number__";
+    auto carrier = station();
+    add_module(carrier, "shuttleDock", 12, 5);
+    carrier["decks"][0]["modules"].back()["craft"] = std::move(child);
+    const Json wrapped = {{"schema", "apsis-ship-definition-v4"}, {"blueprint", carrier},
+                          {"rulesVersion", 4}, {"rulesSha256", active.sha256()}, {"rules", active.data()},
+                          {"derived", Json::object()}, {"validation", nullptr}};
+    const auto bytes = with_raw_number(wrapped, "1.99999999999999999999");
+    const std::string path = "/blueprint/decks/0/modules/5/craft/holds/1/lastDeck";
+    const auto check_rejection = [&](const Json &report, const std::string &source_path) {
+      require(report.at("status") == "FAIL" && report.at("pass") == false && report.at("data").is_null(),
+              "A rounded hold fraction must fail before producing operation data");
+      finding(report, "schema_error", source_path);
+    };
+    check_rejection(validate(bytes, active, schema), path);
+    check_rejection(perf(bytes, active, schema), path);
+    check_rejection(dock(bytes, 0, 5, visitor().dump(), active, schema), "/host" + path);
+    const auto rendered = render(bytes, active, schema);
+    check_rejection(rendered.envelope, path);
+    require(rendered.artifacts.empty(), "Invalid hold input must yield no render artifacts");
+  });
   suite.run("declared hold volume contributes exact bounds while all material totals stay unchanged", [&] {
     auto sparse = blank();
     sparse["decks"].push_back(sparse["decks"][0]);
@@ -319,6 +391,40 @@ int main() {
     auto open_bottom = volume();
     open_bottom["decks"][0]["floors"].erase("9,6");
     accepted(open_bottom, active, schema);
+  });
+  suite.run("a rotated part can occupy the last open hold column without a floor", [&] {
+    auto design = volume(4, 7, 6, hold(1, 3));
+    for (int deck : {1, 2, 3})
+      design["decks"][deck]["floors"]["9,6"] = true;
+    for (int deck : {2, 3})
+      design["decks"][deck]["floors"].erase("10,6");
+
+    const auto id = design.at("nextId").get<int>();
+    design["nextId"] = id + 1;
+    auto &upper_modules = design["decks"][2]["modules"];
+    upper_modules.push_back({{"id", id}, {"type", "cargo"}, {"x", 8}, {"y", 6}, {"r", 0}});
+    // The catalogue's 2-by-3 cargo part leaves (10,6) clear until it is turned.
+    accepted(design, active, schema);
+
+    upper_modules.back()["r"] = 1;
+    const auto blocked = validate(design.dump(), active, schema);
+    const auto &open_column = finding(blocked, "hold_open_column", "/blueprint/holds/0");
+    require(blocked.at("pass") == false &&
+                open_column.at("details") ==
+                    Json{{"firstDeck", 1},
+                         {"lastDeck", 3},
+                         {"rule", "/validation/checks/invalid_blueprint"}} &&
+                !has_issue(blocked, "hold_access"),
+            "Rotated cargo closes the common opening while the ladder still reaches the hold");
+    finding(blocked, "missing_floor", "/blueprint/decks/2/modules/1");
+
+    design["decks"][1]["modules"].push_back(upper_modules.back());
+    upper_modules.erase(upper_modules.end() - 1);
+    design["decks"][1]["floors"].erase("10,6");
+    const auto at_bottom = validate(design.dump(), active, schema);
+    finding(at_bottom, "missing_floor", "/blueprint/decks/1/modules/1");
+    require(!has_issue(at_bottom, "hold_open_column"),
+            "The same unsupported part on the first spanned deck leaves the column above it open");
   });
   suite.run("equal hold footprints on disjoint spans check their own floor planes", [&] {
     const auto lower = hold(0, 1);
