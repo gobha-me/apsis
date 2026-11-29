@@ -129,11 +129,15 @@ which can precede the requested horizon at death or bankruptcy. These mixed
 statistics are not estimates of completed clearing times. `summary.json` also
 provides separate `completedDurationsOnly` counts and quantiles.
 
-Units and quantiles follow `sim/tools/aggwide.py`: 360 days per year, median
-p50, and nearest-rank p90 (`ceil(0.9 * count)`, using a one-based rank). Empty
-groups remain present with zero counts and `null` quantiles in JSON, rendered
-as `n/a` in Markdown. The adaptation includes zero-day open episodes and uses
-the requested horizon rather than the imported aggregator's fixed 40-year text.
+The sampler and wide report share grouping and quantiles in `tools/aggwide.py`.
+They use 360 days per year, median p50, and nearest-rank p90 (`ceil(0.9 * count)`,
+using a one-based rank). Empty sampler groups have zero counts and `null`
+quantiles in JSON, rendered as `n/a` in Markdown. The sampler includes zero-day
+open episodes and reports the requested horizon. The wide report retains its
+historical open-age threshold of one day and its 40-year caption.
+
+Run `python3 /path/to/apsis/tools/aggwide.py` from the directory containing
+`pilot_wide.json` to use the shared wide report after a `sim/` refresh.
 
 ## Imported hooks and follow-up work
 
@@ -153,13 +157,16 @@ review that adapter when replacing `sim/` with a later import. The missing
 public helper also requires suppressing the renamed main's return-type warning
 only while including that file.
 
-The seed-runner scaffolding from issue #1 / PR #3 is available in
-`tools/seed_runner.py`, with its interface documented in
-[seed-runner.md](seed-runner.md). This sampler uses its own controller; a later
-change can compose with the seed-runner interface. Existing sampler coverage
-is in `tests/test_rescue_debt_cli.py`, `tests/test_rescue_debt_reporting.py`, and
-`tests/test_rescue_debt_native.py`. Follow-up tests and the CI build step for
-`rescue_debt_seed` belong to a separate `Agent-Role: tests` session.
+The sampler runs seed indices through `iter_seed_runs` in `tools/seed_runner.py`.
+The runner calls the sampler's hook once per distinct index in input order and
+yields its result. The sampler validates each sweep, updates the checkpoint, and
+checks the episode target at that seed boundary. The seed runner's pass-rate
+reporting is described in [seed-runner.md](seed-runner.md).
+
+Existing sampler coverage is in `tests/test_rescue_debt_cli.py`,
+`tests/test_rescue_debt_reporting.py`, and `tests/test_rescue_debt_native.py`.
+Follow-up tests and the CI build step for `rescue_debt_seed` belong to a separate
+`Agent-Role: tests` session.
 
 Lint the authored Python with `ruff check tools/rescue_debt_sampler.py` and
 `ruff format --check tools/rescue_debt_sampler.py`. Format-check the adapter

@@ -2,14 +2,18 @@
 
 - Zip filename: `apsis-sandbox-v2-layer4a.zip`
 - Zip SHA256: `71683e9ce41ec2fa4bab7df2a8bb3e5c20ba5a8c8203dba25b58a588e0daacdf`
-- Imported tree: 120 regular files, unchanged. The archive listing reports 129
-  entries, including nine directories. This manifest and the spec copy bring
-  `sim/` to 122 regular files.
+- Tree at import: 120 regular files, copied unchanged. The archive listing
+  reports 129 entries, including nine directories. This manifest and the spec
+  copy bring `sim/` to 122 regular files.
 - Spec filename: `apsis-v2-layer4a-spec.md` (copied unchanged beside this manifest)
 - Spec SHA256: `978eef9d69e646d2009827af7b72a15ee56eadd1f45b697d6d4227dfd839421c`
 
 A later layer 4b or jump-bubble zip should replace `sim/` wholesale; keep or
 refresh this manifest.
+
+In this checkout, `sim/tools/aggwide.py` launches the wide report maintained in
+the repository's top-level `tools/aggwide.py`. A refresh can replace the launcher
+along with the rest of `sim/`.
 
 CI builds the native C++23 targets outside this tree. It runs the native
 layer-1 `gates` binary from `gates.sh` with the bundled `ref/vectors.txt` and
