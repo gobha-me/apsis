@@ -119,8 +119,6 @@ int main() {
       design["holds"].push_back(opening);
     accepted(design, active, schema);
 
-    design["holds"].push_back(opening);
-    const auto source = design.dump();
     const auto limited = [&](const Json &report, std::string_view path) {
       require(report.at("status") == "FAIL" && report.at("pass") == false &&
                   report.at("data").is_null(),
@@ -129,6 +127,25 @@ int main() {
                       .at("details").at("limit") == limit,
               "the diagnostic must expose the structural work limit");
     };
+    auto ship = design;
+    ship["buildType"] = "ship";
+    // Replacing the port with an engine keeps the module count and hold work equal.
+    ship["decks"][0]["modules"].back()["type"] = "microEngine";
+    const auto exact_host = design.dump();
+    DockOptions docking;
+    docking.matchingAirlock = false;
+    const auto both_at_limit = dock(exact_host, 0, port, ship.dump(), active, schema, docking);
+    require(both_at_limit.at("pass") == true &&
+                both_at_limit.at("data").at("checks").at("a").at("status") == "PASS",
+            "The host and visitor can each use their full structural work budget");
+
+    ship["holds"].push_back(opening);
+    docking.structural = false;
+    limited(dock(exact_host, 0, port, ship.dump(), active, schema, docking),
+            "/visitor/blueprint/holds");
+
+    design["holds"].push_back(opening);
+    const auto source = design.dump();
     limited(validate(source, active, schema), "/blueprint/holds");
     limited(perf(source, active, schema), "/blueprint/holds");
     DockOptions options;
@@ -508,6 +525,36 @@ int main() {
     require(unreachable.at("pass") == false && has_issue(unreachable, "disconnected_hull"),
             "Empty volume does not bridge an isolated catwalk cell");
   });
+  suite.run("one aligned ladder chain must serve every hold deck", [&] {
+    auto design = volume(3, 5, 6);
+    fill(design, 0, 12, 6, 1, 1);
+    add_module(design, "ladder", 12, 6);
+    for (int deck : {1, 2}) {
+      design["decks"][deck]["floors"] = Json::object();
+      fill(design, deck, 5, 6, 8, 1);
+      const auto ladder_id = design.at("nextId").get<int>();
+      auto &modules = design["decks"][deck]["modules"];
+      modules.push_back({{"id", ladder_id}, {"type", "ladder"},
+                         {"x", 12}, {"y", 6}, {"r", 0}});
+      // The seats block the right ladder on deck 2 and the left ladder on deck 3.
+      modules.push_back({{"id", ladder_id + 1}, {"type", "shuttleSeats"},
+                         {"x", deck == 1 ? 11 : 6}, {"y", 6}, {"r", 0}});
+      design["nextId"] = ladder_id + 2;
+    }
+    auto no_hold = design;
+    no_hold.erase("holds");
+    accepted(no_hold, active, schema);
+
+    const auto report = validate(design.dump(), active, schema);
+    const auto &access = finding(report, "hold_access", "/blueprint/holds/0");
+    require(report.at("pass") == false && access.at("details").at("firstDeck") == 0 &&
+                access.at("details").at("lastDeck") == 2 && !has_issue(report, "hold_open_column"),
+            "Complementary routes on different ladders do not give any one chain full access");
+
+    auto &middle_modules = design["decks"][1]["modules"];
+    middle_modules.erase(middle_modules.end() - 1);
+    accepted(design, active, schema);
+  });
   suite.run("hold metadata adds no material while actual ladders retain catalogue cost and mass", [&] {
     const auto design = volume();
     auto without = design;
@@ -773,6 +820,44 @@ int main() {
               "Both first and last spanned deck retain interior classification and obstructed approach with no real outward floors");
       finding(docked, "dock_blocked_approach", "/host" + path);
     }
+  });
+  suite.run("a visitor cargo airlock facing a hold does not qualify for F21", [&] {
+    auto host = station();
+    host["decks"][0]["modules"].back()["interface"] = "cargo";
+    auto ship = volume(3, 7, 6, hold(1, 2, 3, 5, 3, 5));
+    ship["buildType"] = "ship";
+    add_module(ship, "microEngine", 9, 10);
+    auto &airlock = ship["decks"][0]["modules"][3];
+    airlock["interface"] = "cargo";
+    airlock["r"] = 3;
+    auto &floors = ship["decks"][0]["floors"];
+    const int grid_width = active.data().at("grid").at("w").get<int>();
+    for (int x = 3; x < grid_width; ++x)
+      floors.erase(std::to_string(x) + ",5");
+    accepted(ship, active, schema);
+
+    const auto exterior = dock_at_port(host, ship, active, schema);
+    const auto &exterior_check = exterior.at("data").at("checks").at("c");
+    require(exterior_check.at("status") == "PENDING" && exterior.at("data").at("pending") == true &&
+                exterior_check.at("details") == Json{{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
+                                                     {"exteriorOutwardCount", 1}} &&
+                has_issue(exterior, "pending_F21", "/visitor/blueprint/decks"),
+            "With the airlock deck outside the hold span, the cargo airlock is an F21 candidate");
+
+    ship["holds"][0]["firstDeck"] = 0;
+    DockOptions options;
+    options.structural = false;
+    const auto interior = dock_at_port(host, ship, active, schema, options);
+    const auto &interior_check = interior.at("data").at("checks").at("c");
+    require(interior.at("pass") == false && interior_check.at("status") == "FAIL" &&
+                interior.at("data").at("pending") == false &&
+                interior_check.at("details") == Json{{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
+                                                     {"exteriorOutwardCount", 0}} &&
+                !has_issue(interior, "pending_F21"),
+            "Extending the span to the airlock deck keeps the interface match but removes the exterior candidate");
+    const auto &unmatched = finding(interior, "dock_no_matching_airlock", "/visitor/blueprint/decks");
+    require(unmatched.at("details") == Json{{"check", "c"}, {"interface", "cargo"}},
+            "The failed check identifies the required cargo interface");
   });
   suite.run("carried hold volume uses each exact envelope edge independently of material", [&] {
     const auto child_at = [](int dx, int dy) {
