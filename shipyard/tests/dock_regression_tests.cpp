@@ -185,6 +185,67 @@ int main() {
             "hangar alignment stays pending with its candidate counts");
   });
 
+  suite.run(
+      "fitting hangar rejects an incompatible airlock only with c enabled",
+      [&] {
+        auto ship = skiff.at("blueprint");
+        auto &modules = ship.at("decks").at(0).at("modules");
+        const auto airlock = std::find_if(
+            modules.begin(), modules.end(),
+            [](const Json &module) { return module.at("type") == "airlock"; });
+        require(airlock != modules.end(), "Skiff must have a visitor airlock");
+        (*airlock)["interface"] = "cargo";
+        require(validate(ship.dump(), active, schema).at("pass") == true,
+                "Changing the interface preserves Skiff structure");
+
+        const auto failed =
+            dock(anchorage.dump(), 1, 15, ship.dump(), active, schema);
+        const auto &data = failed.at("data");
+        const auto &hangar = data.at("hangar");
+        const auto &checks = data.at("checks");
+        const auto &matching = checks.at("c");
+        const Json counts = {{"airlockCount", 1},
+                             {"compatibleInterfaceCount", 0},
+                             {"exteriorOutwardCount", 0}};
+        require(hangar.at("widthLengthFit") == true &&
+                    hangar.at("deckCountFits") == true &&
+                    checks.at("a").at("status") == "PASS" &&
+                    checks.at("b").at("status") == "PASS" &&
+                    checks.at("d").at("status") == "PASS",
+                "Skiff fits the hangar and passes the other docking checks");
+        require(failed.at("pass") == false && data.at("pending") == false &&
+                    matching.at("enabled") == true &&
+                    matching.at("status") == "FAIL" &&
+                    matching.at("details") == counts &&
+                    !has_issue(failed, "pending_F21"),
+                "The incompatible airlock causes a definite hangar failure");
+        const auto &issues = failed.at("issues");
+        const auto issue =
+            std::find_if(issues.begin(), issues.end(), [](const Json &item) {
+              return item.at("code") == "dock_no_matching_airlock";
+            });
+        require(issue != issues.end() && issue->at("severity") == "error" &&
+                    issue->at("path") == "/visitor/blueprint/decks" &&
+                    issue->at("details") ==
+                        Json{{"check", "c"}, {"interface", "standard"}},
+                "The hangar reports its matching error and required interface");
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled =
+            dock(anchorage.dump(), 1, 15, ship.dump(), active, schema, options);
+        const auto &disabled_data = disabled.at("data");
+        const auto &disabled_matching = disabled_data.at("checks").at("c");
+        require(disabled.at("pass") == true &&
+                    disabled_data.at("pending") == false &&
+                    disabled_data.at("hangar") == hangar &&
+                    disabled_matching.at("enabled") == false &&
+                    disabled_matching.at("status") == "DISABLED" &&
+                    disabled_matching.at("details") == counts &&
+                    !has_issue(disabled, "dock_no_matching_airlock"),
+                "Disabling c clears the only fault and preserves hangar fit");
+      });
+
   suite.run("S2 only a fit requiring rotation remains pending_F19", [&] {
     const auto narrow = with_hangar_limits(active, schema, 12, 8);
     const auto report =

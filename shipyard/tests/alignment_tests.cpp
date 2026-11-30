@@ -170,6 +170,28 @@ int main() {
     // Target0/visitor1 exercises the opposite direction of the deck comparison.
     outcome(run(host(), visitor, orthogonal, schema), false, 1, 1, 1, 0, 0);
   });
+  suite.run("alignment uses the selected port centre", [&] {
+    auto station = blank("station");
+    const auto near_port = add_module(station, "dockingPort", 10, 10);
+    const auto far_port = add_module(station, "dockingPort", 13, 10);
+    fill_rectangle(station, 10, 10, 4, 1);
+    // The visitor is one cell from the near port and two from the far port.
+    const auto visitor_bytes = ship(11, 10).dump();
+    const auto require_alignment_at = [&](std::uint64_t port, bool fits) {
+      const auto report = dock(station.dump(), 0, port, visitor_bytes,
+                               orthogonal, schema, isolated());
+      require(report.at("data").at("target").at("moduleId") == port,
+              "The report identifies the requested port");
+      outcome(report, fits, 1, 1, 1, 1, fits ? 1 : 0);
+    };
+
+    require_alignment_at(near_port, true);
+    require_alignment_at(far_port, false);
+    auto &modules = station["decks"][0]["modules"];
+    std::reverse(modules.begin(), modules.end());
+    require_alignment_at(near_port, true);
+    require_alignment_at(far_port, false);
+  });
   suite.run("all compatible candidates count and any aligned later candidate wins", [&] {
     auto visitor = aligned_visitor();
     add_module(visitor, "airlock", 6, 14, 1); // Exterior, three cells away.

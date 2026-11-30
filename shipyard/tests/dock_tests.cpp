@@ -282,11 +282,43 @@ void spare_airlock_alignment_boundary(const RulesSnapshot &active,
   require(!has_issue(disabled, "blocked_approach"),
           "Disabling structural validation suppresses the added finding");
 
+  options = {};
+  options.matchingAirlock = false;
+  const auto matching_disabled =
+      dock_at_port(station, ship, docking_rules, schema, options);
+  const auto &disabled_checks = matching_disabled.at("data").at("checks");
+  require(
+      matching_disabled.at("pass") == true &&
+          matching_disabled.at("data").at("pending") == false &&
+          disabled_checks.at("a").at("status") == "PASS" &&
+          disabled_checks.at("b").at("status") == "PASS" &&
+          disabled_checks.at("c").at("enabled") == false &&
+          disabled_checks.at("c").at("status") == "DISABLED" &&
+          disabled_checks.at("d").at("status") == "PASS" &&
+          !has_issue(matching_disabled, "blocked_approach"),
+      "Disabling matching suppresses the alignment-specific clearance finding");
+  const auto ordinary_structure =
+      dock_at_port(station, ship, active, schema, options);
+  require(ordinary_structure.at("pass") == false &&
+              ordinary_structure.at("data").at("checks").at("a").at("status") ==
+                  "FAIL",
+          "Disabling matching preserves the ordinary visitor clearance check");
+  require_airlock_issue(ordinary_structure, "blocked_approach", "error", 3, 4);
+
   ship["decks"][0]["modules"].back()["y"] = 12; // One cell from the port.
   const auto reachable_spare = dock_at_port(station, ship, docking_rules, schema);
   require_port_checks(reachable_spare, true, 2, "PASS");
   require(!has_issue(reachable_spare, "blocked_approach"),
           "The later aligned airlock supplies both crew access and clearance");
+
+  auto data = docking_rules.data();
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The active clearance warning must load");
+  const auto warning =
+      dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, "blocked_approach", "warning", 3, 4);
 
   // Changing only the spare's interface leaves standalone structure valid.
   ship["decks"][0]["modules"].back()["interface"] = "cargo";
