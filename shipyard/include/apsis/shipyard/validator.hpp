@@ -20,9 +20,11 @@ struct DockOptions {
 };
 // Check (a) runs the ordinary structural checks on both designs. Disabling (b)
 // or (d) suppresses the corresponding finding for the selected host target in
-// (a). With (c) enabled for a port, (a) also checks crew access and clearance
-// on the same aligned visitor airlock. Disabling (c) omits only those extra
-// port-alignment findings from (a).
+// (a). With (c) enabled for a port, (a) checks crew access and clearance on the
+// same aligned visitor airlock. When one aligned airlock meets both error-level
+// requirements, (a) suppresses access and clearance errors for the other aligned
+// airlocks and retains their warnings. Disabling (c) leaves ordinary visitor
+// structural findings in (a).
 
 // Both operations return the DESIGN.md apsis-shipyard-result-v1 JSON envelope.
 // They always normalize with active rules, never trust imported cache fields.
