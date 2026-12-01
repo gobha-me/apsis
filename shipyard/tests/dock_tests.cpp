@@ -364,6 +364,84 @@ void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) 
   require(!has_issue(warning, "blocked_approach"),
           "The clear candidate satisfies every error-level structural rule");
 }
+
+void ordinary_spare_airlock_fault(bool blocked, const RulesSnapshot &active,
+                                 const SchemaSet &schema) {
+  auto ship = blocked ? blocked_port_visitor() : visitor();
+  if (!blocked) {
+    add_module(ship, "shuttleSeats", 2, 4);
+    add_module(ship, "shuttleSeats", 2, 6);
+    add_module(ship, "shuttleSeats", 3, 5);
+  }
+  add_module(ship, "airlock", 2, 7, 1);
+  ship = aligned_visitor(std::move(ship));
+
+  const std::string_view code =
+      blocked ? "blocked_approach" : "unreachable_component";
+  constexpr std::string_view fault_path =
+      "/visitor/blueprint/decks/0/modules/3";
+  const auto station = orthogonal_station();
+  const auto standalone = validate(ship.dump(), active, schema);
+  require(standalone.at("pass") == false &&
+              has_issue(standalone, code, "/blueprint/decks/0/modules/3") &&
+              !has_issue(standalone, "missing_airlock"),
+          "Ordinary validation reports the faulty airlock and accepts the spare");
+
+  const auto docked = dock_at_port(station, ship, active, schema);
+  require_port_checks(docked, true, 2, "PASS");
+  require(!has_issue(docked, code, fault_path),
+          "The usable aligned spare supersedes the ordinary candidate error");
+
+  DockOptions options;
+  options.matchingAirlock = false;
+  const auto disabled = dock_at_port(station, ship, active, schema, options);
+  const auto &checks = disabled.at("data").at("checks");
+  require(disabled.at("pass") == false &&
+              checks.at("a").at("status") == "FAIL" &&
+              checks.at("c").at("status") == "DISABLED",
+          "Disabling matching restores the ordinary candidate error");
+  require_airlock_issue(disabled, code, "error", 3, 4);
+
+  auto warning_data = active.data();
+  warning_data["validation"]["checks"][code]["severity"] = "warning";
+  const auto warning_rules = load_rules(warning_data.dump(), schema);
+  require(warning_rules.ok(), "The ordinary airlock warning must load");
+  const auto warning = dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, code, "warning", 3, 4);
+
+  // The faulty airlock stays within one cell; its interface excludes it from
+  // matching. The usable standard spare still aligns and the cargo fault stays.
+  auto wrong_interface = ship;
+  wrong_interface["decks"][0]["modules"][3]["interface"] = "cargo";
+  const auto unrelated = dock_at_port(station, wrong_interface, active, schema);
+  require_port_checks(unrelated, false, 1, "FAIL");
+  require_airlock_issue(unrelated, code, "error", 3, 4);
+}
+
+void port_airlock_without_command(const RulesSnapshot &active,
+                                  const SchemaSet &schema) {
+  auto data = active.data();
+  data["validation"]["requiredSystems"]["ship"] =
+      Json::array({"reactor", "lifeSupport", "engine"});
+  data["validation"]["requiredAirlock"]["ship"] = false;
+  const auto optional_command = load_rules(data.dump(), schema);
+  require(optional_command.ok(), "Rules allowing an uncrewed visitor must load");
+
+  auto ship = aligned_visitor();
+  auto &modules = ship["decks"][0]["modules"];
+  modules.erase(modules.begin()); // Remove the cockpit; the airlock keeps ID 4.
+  const auto &docking_rules = *optional_command.value;
+  const auto standalone = validate(ship.dump(), docking_rules, schema);
+  require(standalone.at("pass") == true &&
+              !has_issue(standalone, "unreachable_component"),
+          "Ordinary validation permits this visitor without a command station");
+
+  const auto report =
+      dock_at_port(orthogonal_station(), ship, docking_rules, schema);
+  require_port_checks(report, false, 1, "FAIL");
+  require_airlock_issue(report, "unreachable_component", "error", 2, 4);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -481,5 +559,11 @@ int main(int argc, char **argv) {
             [&] { spare_airlock_alignment_boundary(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
+  suite.run("aligned spare can substitute for an ordinarily blocked airlock",
+            [&] { ordinary_spare_airlock_fault(true, active, schema); });
+  suite.run("aligned spare can substitute for an ordinarily unreachable airlock",
+            [&] { ordinary_spare_airlock_fault(false, active, schema); });
+  suite.run("aligned port airlock requires access without a command station",
+            [&] { port_airlock_without_command(active, schema); });
   return suite.finish();
 }
