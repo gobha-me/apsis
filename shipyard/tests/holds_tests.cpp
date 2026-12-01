@@ -65,6 +65,36 @@ void fill(Json &design, int deck, int x, int y, int w, int h) {
       design["decks"][deck]["floors"][std::to_string(a) + "," + std::to_string(b)] = true;
 }
 
+Json wide_hold_volume() {
+  auto design = volume(2, 7, 6, hold(0, 1, 5, 6, 12, 12));
+  for (int deck : {0, 1})
+    fill(design, deck, 2, 2, 24, 22);
+  design["decks"][1]["floors"].erase("14,12");
+  return design;
+}
+
+Json wide_hold_records() {
+  // Every rectangle contains the opening at (14,12).
+  auto records = Json::array();
+  for (int y = 6; y <= 12; ++y)
+    for (int x = 5; x <= 14; ++x)
+      for (int right = 17; right <= 21; ++right)
+        for (int bottom = 18; bottom <= 19; ++bottom)
+          records.push_back(hold(0, 1, x, y, right - x, bottom - y));
+  return records;
+}
+
+constexpr int hold_work_limit = 1'000'000;
+
+void limited(const Json &report, std::string_view path) {
+  require(report.at("status") == "FAIL" && report.at("pass") == false &&
+              report.at("data").is_null(),
+          "Hold work exhaustion must return a terminal public failure");
+  require(finding(report, "structure_resource_limit", path)
+                  .at("details").at("limit") == hold_work_limit,
+          "The diagnostic must expose the structural work limit");
+}
+
 std::string with_raw_number(const Json &input, std::string_view token) {
   constexpr std::string_view marker = "\"__raw_number__\"";
   auto bytes = input.dump();
@@ -88,45 +118,27 @@ int main() {
     accepted(volume(4, 7, 6, hold(1, 3)), active, schema);
   });
   suite.run("hold work reuses repeated records and bounds distinct geometry", [&] {
-    const auto opening = hold(0, 1, 5, 6, 12, 12);
-    auto design = volume(2, 7, 6, opening);
-    for (int deck : {0, 1})
-      fill(design, deck, 2, 2, 24, 22);
-    design["decks"][1]["floors"].erase("14,12");
+    auto design = wide_hold_volume();
+    const auto opening = design.at("holds").at(0);
     const auto port = add_module(design, "dockingPort", 6, 22);
 
     design["holds"] = std::vector<Json>(2048, opening);
     accepted(design, active, schema);
 
-    // Every rectangle shares the opening and the paired ladder route.
-    auto records = Json::array();
-    for (int y = 6; y <= 12; ++y)
-      for (int x = 5; x <= 14; ++x)
-        for (int right = 17; right <= 21; ++right)
-          for (int bottom = 18; bottom <= 19; ++bottom)
-            records.push_back(hold(0, 1, x, y, right - x, bottom - y));
+    const auto records = wide_hold_records();
     // On this fixture, both decks are labelled once. Each distinct record
     // adds two deck visits, both route scans, the upper floor scan, three
     // comparisons per module, and two aligned ladder checks. Every record
     // also costs one unit, including each repeat used to reach equality.
-    constexpr int limit = 1'000'000;
     constexpr int shared_labels = 528 + 527;
     constexpr int distinct_work = 1 + 2 + (528 + 527) + 527 + 3 * 7 + 2;
-    constexpr int distinct_records = (limit - shared_labels) / distinct_work;
-    constexpr int repeated_records = (limit - shared_labels) % distinct_work;
+    constexpr int distinct_records = (hold_work_limit - shared_labels) / distinct_work;
+    constexpr int repeated_records = (hold_work_limit - shared_labels) % distinct_work;
     design["holds"] = Json(records.begin(), records.begin() + distinct_records);
     for (int i = 0; i < repeated_records; ++i)
       design["holds"].push_back(opening);
     accepted(design, active, schema);
 
-    const auto limited = [&](const Json &report, std::string_view path) {
-      require(report.at("status") == "FAIL" && report.at("pass") == false &&
-                  report.at("data").is_null(),
-              "hold work exhaustion must return a terminal public failure");
-      require(finding(report, "structure_resource_limit", path)
-                      .at("details").at("limit") == limit,
-              "the diagnostic must expose the structural work limit");
-    };
     auto ship = design;
     ship["buildType"] = "ship";
     // Replacing the port with an engine keeps the module count and hold work equal.
@@ -157,6 +169,80 @@ int main() {
     require(rendered.artifacts.empty(),
             "the renderer must emit no artifacts after work exhaustion");
   });
+  suite.run("carrier and carried craft share one exact hold-work budget", [&] {
+    auto rule_data = active.data();
+    for (auto &part : rule_data.at("parts")) {
+      if (part.at("id") == "shuttleDock") {
+        part["carrier"]["maxWidthM"] = 48;
+        part["carrier"]["maxLengthM"] = 44;
+      }
+    }
+    const auto policy = load_rules(rule_data.dump(), schema);
+    require(policy.ok(), "The carrier envelope must admit the full fixture");
+
+    auto host = wide_hold_volume();
+    add_module(host, "shuttleDock", 14, 18);
+    auto child = wide_hold_volume();
+    child["buildType"] = "ship";
+    add_module(child, "microEngine", 9, 22);
+    const auto records = wide_hold_records();
+    constexpr int labels_per_ship = 528 + 527;
+    constexpr int per_rectangle = 1 + 2 + 528 + 2 * 527 + 3 * 7 + 2;
+    constexpr int rectangles_per_ship = (hold_work_limit - 2 * labels_per_ship) /
+                                        (2 * per_rectangle);
+    constexpr int repeats = hold_work_limit -
+                            2 * (labels_per_ship + rectangles_per_ship * per_rectangle);
+    host["holds"] = Json(records.begin(), records.begin() + rectangles_per_ship);
+    child["holds"] = host.at("holds");
+    for (int i = 0; i < repeats; ++i)
+      child["holds"].push_back(records.at(0));
+
+    accepted(host, *policy.value, schema);
+    auto &berth = host["decks"][0]["modules"].back();
+    berth["craft"] = child;
+    accepted(host, *policy.value, schema);
+
+    child["holds"].push_back(records.at(0));
+    accepted(child, *policy.value, schema);
+    berth["craft"] = child;
+    const auto source = host.dump();
+    constexpr auto path = "/blueprint/decks/0/modules/5/craft/holds";
+    limited(validate(source, *policy.value, schema), path);
+    limited(perf(source, *policy.value, schema), path);
+    const auto rendered = render(source, *policy.value, schema);
+    limited(rendered.envelope, path);
+    require(rendered.artifacts.empty(), "Nested exhaustion yields no artifacts");
+  });
+  suite.run("unsupported upper footprint cells count toward the hold-work limit", [&] {
+    auto design = wide_hold_volume();
+    add_module(design, "dockingPort", 6, 22);
+    const auto id = design.at("nextId").get<int>();
+    design["nextId"] = id + 1;
+    design["decks"][1]["modules"].push_back(
+        {{"id", id}, {"type", "cargo"}, {"x", 15}, {"y", 13}, {"r", 0}});
+    design["decks"][1]["floors"].erase("16,15");
+
+    const auto records = wide_hold_records();
+    constexpr int labels = 528 + 526;
+    // Every rectangle contains the unsupported 2-by-3 part and the separate
+    // open column. The footprint scan pays for the five additional cells.
+    constexpr int per_rectangle = 1 + 2 + 528 + 2 * 526 + 3 * 8 + 2 + 5;
+    constexpr int distinct = (hold_work_limit - labels) / per_rectangle;
+    constexpr int repeats = (hold_work_limit - labels) % per_rectangle;
+    design["holds"] = Json(records.begin(), records.begin() + distinct);
+    for (int i = 0; i < repeats; ++i)
+      design["holds"].push_back(records.at(0));
+
+    const auto at_limit = validate(design.dump(), active, schema);
+    require(at_limit.at("pass") == false && at_limit.at("data").is_object() &&
+                !has_issue(at_limit, "structure_resource_limit") &&
+                !has_issue(at_limit, "hold_open_column"),
+            "At equality, the unsupported part leaves inspectable validation data and an open column");
+    finding(at_limit, "missing_floor", "/blueprint/decks/1/modules/1");
+
+    design["holds"].push_back(records.at(0));
+    limited(validate(design.dump(), active, schema), "/blueprint/holds");
+  });
   suite.run("hold import rejects one deck, reversal and inclusive past-end spans precisely", [&] {
     for (const auto &span : {std::pair{0, 0}, std::pair{2, 1}, std::pair{0, 3}}) {
       auto design = volume();
@@ -182,6 +268,20 @@ int main() {
     const auto report = validate(single.dump(), *legacy.value, schema);
     require(finding(report, "hold_span", "/holds/0").at("details").at("minimum") == 2,
             "Fallback is exactly Luna minimum2, with the strong span guard retained");
+  });
+  suite.run("the hold minimum must equal two before numeric rounding", [&] {
+    auto policy = active.data();
+    policy["holds"]["minDecks"] = "__raw_number__";
+    for (const auto *token : {"2", "2.0", "20e-1"}) {
+      const auto loaded = load_rules(with_raw_number(policy, token), schema);
+      require(loaded.ok() && loaded.value->data().at("holds").at("minDecks") == 2,
+              std::string("Rules must accept the exact value two as ") + token);
+    }
+    for (const auto *token : {"1.9999999999999999999", "2.0000000000000000001"}) {
+      const auto rejected = load_rules(with_raw_number(policy, token), schema);
+      require(!rejected.ok() && issue(rejected.issues, "schema_error", "/holds/minDecks"),
+              std::string("Rules must reject a fractional minimum at its source path: ") + token);
+    }
   });
   suite.run("hold rectangles obey exact active grid edges without overflow or schema shortcuts", [&] {
     const int width = active.data().at("grid").at("w").get<int>();
@@ -764,29 +864,34 @@ int main() {
               "Only actual visitor deck count consumes the independent hangar cap");
     }
   });
-  suite.run("cargo and standard airlocks can open directly into real hold catwalks", [&] {
-    for (const auto *interface : {"cargo", "standard"}) {
-      auto design = volume(3, 4, 5, hold(0, 2, 2, 4, 2, 4));
-      design["decks"][0]["modules"][3]["interface"] = interface;
-      accepted(design, active, schema);
-    }
-    auto design = volume(3, 7, 6, hold(0, 2, 4, 5, 3, 5));
-    const auto port = add_module(design, "dockingPort", 2, 7, 1, "cargo");
+  suite.run("an unobstructed cargo airlock can open directly into a hold", [&] {
+    auto design = volume(3, 7, 6, hold(0, 2, 3, 7, 3, 3));
+    auto &deck = design["decks"][0];
+    const auto cargo_index = deck.at("modules").size();
+    const auto airlock = add_module(design, "airlock", 2, 7, 3, "cargo");
+    const int grid_width = active.data().at("grid").at("w").get<int>();
+    for (int x = 3; x < grid_width; ++x)
+      deck["floors"].erase(std::to_string(x) + ",7");
+    // The original airlock at (2,5) still serves as the exterior exit.
     accepted(design, active, schema);
-    for (auto &m : design["decks"][0]["modules"]) if (m.at("id") == port) m["r"] = 3;
-    for (int x = 4; x < 26; ++x) for (int y = 7; y < 9; ++y)
-      design["decks"][0]["floors"].erase(std::to_string(x) + "," + std::to_string(y));
-    const auto report = validate(design.dump(), active, schema);
-    require(report.at("pass") == false && has_issue(report, "blocked_approach"),
-            "An empty interior hold is never mistaken for clear exterior cargo approach");
-    DockOptions options; options.structural = false;
-    options.portReachability = false; options.matchingAirlock = false;
-    const auto docked = dock(design.dump(), 0, port, visitor().dump(), active, schema, options);
-    const auto &outward = docked.at("data").at("checks").at("d");
-    require(outward.at("status") == "FAIL" &&
-                outward.at("details").at("exteriorOutward") == false &&
-                outward.at("details").at("approachClear") == false,
-            "With all actual outward floors removed, hold volume alone remains interior and obstructs exterior approach");
+
+    const std::string path = "/blueprint/decks/0/modules/" + std::to_string(cargo_index);
+    const auto blocked = [&](const Json &input) {
+      const auto report = validate(input.dump(), active, schema);
+      require(report.at("pass") == false &&
+                  finding(report, "blocked_approach", path).at("details").at("moduleId") == airlock,
+              "The obstruction must identify the interior airlock");
+    };
+    auto standard = design;
+    standard["decks"][0]["modules"][cargo_index]["interface"] = "standard";
+    blocked(standard);
+    auto obstructed = design;
+    obstructed["decks"][0]["floors"]["3,7"] = true;
+    blocked(obstructed);
+    auto separated = design;
+    separated["holds"][0]["x"] = 4;
+    separated["holds"][0]["w"] = 2;
+    blocked(separated);
   });
   suite.run("cargo port sees declared interior on both inclusive hold endpoint decks", [&] {
     const int grid_width = active.data().at("grid").at("w").get<int>();
@@ -806,9 +911,8 @@ int main() {
                 "The complete real outward floor ray is absent through the active grid edge");
       const std::string path = "/blueprint/decks/" + std::to_string(deck) +
                                "/modules/" + std::to_string(index);
-      const auto checked = validate(design.dump(), active, schema);
-      finding(checked, "blocked_approach", path);
-      DockOptions options; options.structural = false;
+      accepted(design, active, schema);
+      DockOptions options;
       options.portReachability = false; options.matchingAirlock = false;
       const auto docked = dock(design.dump(), deck, id, visitor().dump(), active, schema, options);
       const auto &target = docked.at("data").at("target");

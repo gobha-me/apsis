@@ -865,56 +865,47 @@ class Geometry(PublicRenderer):
                         (deck, row, column),
                     )
 
-    def test_one_cell_hold_label_respects_the_vertical_fit_boundary(self):
-        design = self.hold_station()
-        hold = design["holds"][0]
-        hold.update(y=6, h=1)
-        for width, height, cell in ((110, 120, 3), (266, 264, 9), (292, 288, 10)):
-            with self.subTest(cell=cell):
-                options = {"width": width, "height": height}
-                unlabelled = {**options, "labels": False}
-                rendered = self.render(design, options=options, validate=True)
-                control = self.render(design, options=unlabelled, validate=True)
-                manifest, images = self.verify_bundle(rendered, design, options)
-                _, plain = self.verify_bundle(control, design, unlabelled)
-                self.assertEqual(manifest["holds"], [{**hold, "label": "decks 2–3"}])
+    def test_hold_caption_needs_room_for_a_complete_glyph_above_the_border(self):
+        # The seven bitmap rows follow the two-pixel inset. The short panel
+        # would put the final row on its border. The taller panel fits it.
+        cases = (
+            (110, 120, 3, 3, False),
+            (162, 168, 5, 2, True),
+        )
+        for width, height, cell, rows, fits in cases:
+            with self.subTest(cell=cell, hold_rows=rows):
+                design = self.hold_station(count=3, first=0, last=1)
+                hold = design["holds"][0]
+                hold.update(y=6, w=4, h=rows)
+                options = {"width": width, "height": height, "labels": True}
+                plain_options = {**options, "labels": False}
+                labelled = self.render(design, options=options, validate=True)
+                plain = self.render(design, options=plain_options, validate=True)
+                manifest, images = self.verify_bundle(labelled, design, options)
+                _, controls = self.verify_bundle(plain, design, plain_options)
+                self.assertEqual(manifest["holds"], [{**hold, "label": "decks 1–2"}])
                 camera = manifest["camera"]
                 self.assertEqual(camera["cellPixels"], cell)
                 left = camera["originX"] + hold["x"] * cell
                 top = camera["originY"] + hold["y"] * cell
                 right = left + hold["w"] * cell - 1
-                bottom = top + cell - 1
-                for deck in (1, 2):
-                    image = images[deck]
+                bottom = top + rows * cell - 1
+                for deck in (0, 1):
+                    image, control = images[deck], controls[deck]
+                    for y in range(top, bottom + 3):
+                        for x in range(left, right + 1):
+                            if image.at(x, y) != control.at(x, y):
+                                self.assertTrue(fits)
+                                self.assertTrue(left < x < right and top < y < bottom)
+                                self.assertEqual(image.at(x, y), TITLE)
+                    if fits:
+                        # The left stroke of H reaches all seven bitmap rows.
+                        for y in range(top + 2, top + 9):
+                            self.assertEqual(image.at(left + 2, y), TITLE)
+                            self.assertNotEqual(control.at(left + 2, y), TITLE)
                     self.assertEqual(
                         {image.at(x, bottom) for x in range(left, right + 1)},
                         {BORDER},
-                    )
-                    self.assertEqual(
-                        {image.at(x, bottom + 1) for x in range(left, right + 1)},
-                        {GRID},
-                    )
-                    changed = {
-                        (x, y)
-                        for x in range(left, right + 1)
-                        for y in range(top, max(top + 9, bottom + 3))
-                        if image.at(x, y) != plain[deck].at(x, y)
-                    }
-                    if cell == 10:
-                        self.assertIn((left + 2, bottom - 1), changed)
-                        self.assertTrue(
-                            all(
-                                left < x < right
-                                and top < y < bottom
-                                and image.at(x, y) == TITLE
-                                for x, y in changed
-                            )
-                        )
-                    else:
-                        self.assertEqual(changed, set())
-                    self.assertEqual(
-                        image.at(left + 2, bottom + 2),
-                        color(self.rules["floor"]["color"]),
                     )
 
 

@@ -376,6 +376,9 @@ int main() {
     constexpr double current_mass = 3.25;
     auto changed = active.data();
     changed["formulas"]["loadedMass"] = current_mass;
+    // Make the zero dry-mass space calculations defined so perf reaches deltaV.
+    changed["formulas"]["acceleration"] = "thrust";
+    changed["formulas"]["range"] = "rating";
     changed["formulas"]["deltaV"] = Json::array({"ln", 0});
     const auto loaded = load_rules(canonical_json(changed), schema);
     require(loaded.ok(), "The adjusted mass and deltaV formulas must load");

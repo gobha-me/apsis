@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace {
 using namespace test;
@@ -84,14 +85,44 @@ int main() {
       near(value.at("jumpCharges"), expected.charges, active, "jump charges");
       require(value.at("jumpCount") == expected.charges,
               "Jump counts compare exactly, without epsilon");
-      near(value.at("acceleration"), 240 / expected.mass, active,
+      near(value.at("acceleration"), 240 / 61.8, active,
            "scenario acceleration");
-      near(value.at("range"), 100 / expected.mass, active, "scenario range");
+      near(value.at("range"), 100 / 61.8, active, "scenario range");
       require(value.at("power") == performance.at("power"),
               "Loading does not change the installed power modes");
     }
     require(performance.at("currentMass") == scenarios.at("current").at("mass"),
             "The top-level current mass identifies the current scenario");
+  });
+
+  suite.run("cargo and each fuel load leave space performance invariant", [&] {
+    struct LoadTest {
+      const char *name;
+      std::optional<double> LoadFractions::*fraction;
+      double other_mass;
+      double capacity_mass;
+    };
+    for (const auto &test : std::array{
+             LoadTest{"cargo", &LoadFractions::cargo, 4.5, 20},
+             LoadTest{"jump fuel", &LoadFractions::jumpFuel, 4, 0.5},
+             LoadTest{"sublight fuel", &LoadFractions::sublightFuel, 0.5, 4}}) {
+      for (const double fraction : {0.0, 0.5, 1.0}) {
+        const auto context = std::string(test.name) + " at " + std::to_string(fraction);
+        LoadFractions loads;
+        loads.*test.fraction = fraction;
+        const auto report = perf(wren, active, schema, loads);
+        require(report.at("pass") == true, "The Wren must accept " + context);
+        const auto &performance = report.at("data").at("performance");
+        near(performance.at("dryMass"), 61.8, active, "Wren dry mass");
+        near(performance.at("currentMass"),
+             61.8 + test.other_mass + test.capacity_mass * fraction, active,
+             "Wren loaded mass with " + context);
+        near(performance.at("acceleration"), 240 / 61.8, active,
+             "current acceleration with " + context);
+        near(performance.at("range"), 100 / 61.8, active,
+             "current range with " + context);
+      }
+    }
   });
 
   suite.run(
@@ -274,6 +305,29 @@ int main() {
     }
   });
 
+  suite.run("positive loaded mass cannot mask zero dry mass in space", [&] {
+    auto data = active.data();
+    data["formulas"]["dryMass"] = 0;
+    const auto check = [&](const RulesSnapshot &policy, std::string_view metric) {
+      const auto imported = import_definition(wren, policy, schema);
+      require(imported.ok() &&
+                  imported.value->definition.at("derived").at("dryMass") == 0 &&
+                  imported.value->definition.at("derived").at("currentMass") > 0,
+              "The fitted Wren still carries fuel under the zero dry-mass rule");
+      const auto report = perf(wren, policy, schema);
+      rejected_formula(report);
+      const auto &error = finding(report, "formula_error");
+      require(error.at("path") == "/formulas/" + std::string(metric) &&
+                  error.at("details").at("denominator") == 0 &&
+                  error.at("details").at("outputPath") ==
+                      "/performance/scenarios/current/" + std::string(metric),
+              "The space metric must report its own zero-mass division");
+    };
+    check(replacement(data, schema), "acceleration");
+    data["formulas"]["acceleration"] = "thrust";
+    check(replacement(data, schema), "range");
+  });
+
   suite.run("an F20 operand does not hide an independent formula failure", [&] {
     auto data = active.data();
     data["formulas"]["acceleration"] =
@@ -341,8 +395,14 @@ int main() {
              "unloaded parent retains child load mass");
         near(performance.at("carriedLoadMass"), 0.5, active,
              "parent override does not empty child fuel");
+        near(performance.at("acceleration"), 240 / 128.95, active,
+             "carrier acceleration includes carried dry mass");
+        near(performance.at("range"), 150 / 128.95, active,
+             "carrier range includes carried dry mass");
         const auto &child = carried[0].at("performance");
         near(child.at("currentMass"), 8.75, active, "child current mass");
+        near(child.at("acceleration"), 18 / 8.25, active,
+             "child acceleration uses its own dry mass");
         near(child.at("sublight").at("currentBurnSeconds"), 500, active,
              "child fuel is still full");
         const auto &item = finding(report, "no_cargo");

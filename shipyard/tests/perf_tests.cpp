@@ -20,9 +20,8 @@ void near(const Json &actual, double expected, const RulesSnapshot &active,
               actual.dump());
 }
 
-// F24 approves the preserved prototype metrics as the comparison baseline.
-// Read expectations from the original bytes, before ordinary import discards
-// caches. F20's historical fallback zeros are explicitly outside that baseline.
+// F24 preserves the prototype metrics other than the settled dry-mass
+// calculations and the undefined F20 results.
 void compare_baseline(const Json &actual, const Json &expected,
                       const RulesSnapshot &active, const std::string &path,
                       bool engine_less) {
@@ -51,6 +50,21 @@ void compare_baseline(const Json &actual, const Json &expected,
   }
 }
 
+void compare_performance_baseline(const Json &actual, Json expected,
+                                  const RulesSnapshot &active,
+                                  bool engine_less) {
+  const double dry_mass = expected.at("dryMass").get<double>();
+  const double acceleration = expected.at("thrust").get<double>() / dry_mass;
+  const double range = expected.at("rating").get<double>() * 100 / dry_mass;
+  expected["acceleration"] = acceleration;
+  expected["range"] = range;
+  for (auto &scenario : expected.at("scenarios")) {
+    scenario["acceleration"] = acceleration;
+    scenario["range"] = range;
+  }
+  compare_baseline(actual, expected, active, "", engine_less);
+}
+
 std::string severity(const RulesSnapshot &active, std::string_view code) {
   const auto &checks = active.data().at("validation").at("checks");
   return checks.contains(code)
@@ -76,21 +90,17 @@ std::size_t findings(const Json &report, std::string_view code,
 struct Canonical {
   const char *name;
   double mass;
-  double acceleration;
-  double range;
   double cost;
   bool ready;
   bool jump_ready;
 };
 
 constexpr std::array canonical{
-    Canonical{"wren", 66.3, 3.619909502, 1.508295626, 29080, true, true},
-    Canonical{"skiff", 8.75, 2.057142857, 0, 5470, true, false},
-    Canonical{"kestrel-tender", 134.45, 1.785050205, 1.115656378, 64330, true,
-              true},
-    Canonical{"wayfarer-anchorage", 152.45, 0, 0, 72310, true, false},
-    Canonical{"rustbucket", 62.6, 0.287539936, 4.792332268, 13530, false,
-              false}};
+    Canonical{"wren", 66.3, 29080, true, true},
+    Canonical{"skiff", 8.75, 5470, true, false},
+    Canonical{"kestrel-tender", 134.45, 64330, true, true},
+    Canonical{"wayfarer-anchorage", 152.45, 72310, true, false},
+    Canonical{"rustbucket", 62.6, 13530, false, false}};
 
 Json check_canonical(const Canonical &example, const RulesSnapshot &active,
                      const SchemaSet &schema) {
@@ -113,13 +123,10 @@ Json check_canonical(const Canonical &example, const RulesSnapshot &active,
   require(data.is_object(), "Structural faults must retain calculated data");
   const auto &performance = data.at("performance");
   const auto &definition = data.at("definition");
-  compare_baseline(performance, historical.at("derived").at("performance"),
-                   active, "",
-                   std::string_view(example.name) == "wayfarer-anchorage");
+  compare_performance_baseline(
+      performance, historical.at("derived").at("performance"), active,
+      std::string_view(example.name) == "wayfarer-anchorage");
   near(performance.at("currentMass"), example.mass, active, "F24 mass");
-  near(performance.at("acceleration"), example.acceleration, active,
-       "F24 acceleration");
-  near(performance.at("range"), example.range, active, "F24 range");
   near(definition.at("derived").at("cost"), example.cost, active,
        "F24 v4 cost");
   near(historical.at("derived").at("cost"),
@@ -225,9 +232,9 @@ int main() {
                   "Kestrel must report its carried Skiff");
           const auto skiff =
               Json::parse(read("fixtures/v3/apsis-skiff-definition-v3.json"));
-          compare_baseline(craft[0].at("performance"),
-                           skiff.at("derived").at("performance"), active, "",
-                           false);
+          compare_performance_baseline(craft[0].at("performance"),
+                                       skiff.at("derived").at("performance"),
+                                       active, false);
           for (const auto &item : report.at("issues"))
             if (item.at("code") == "no_cargo")
               require(
@@ -276,7 +283,7 @@ int main() {
     }
   });
 
-  suite.run("scenario mass rounding uses active precision before ratios", [&] {
+  suite.run("loaded mass rounds independently of space performance", [&] {
     auto blueprint =
         Json::parse(read("fixtures/v3/apsis-wren-definition-v3.json"))
             .at("blueprint");
@@ -302,9 +309,9 @@ int main() {
       const double expected_mass = std::floor(unrounded * scale + 0.5) / scale;
       require(current.at("mass").get<double>() == expected_mass,
               "Scenario mass must round at the active precision boundary");
-      near(current.at("acceleration"), 240 / expected_mass, policy,
-           "rounded acceleration");
-      near(current.at("range"), 100 / expected_mass, policy, "rounded range");
+      near(current.at("acceleration"), 240 / 61.8, policy,
+           "dry-mass acceleration");
+      near(current.at("range"), 100 / 61.8, policy, "dry-mass range");
     }
   });
 
