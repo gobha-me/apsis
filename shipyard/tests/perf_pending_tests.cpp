@@ -248,6 +248,36 @@ int main() {
     });
   }
 
+  suite.run("F10 rejects unavoidable overflow after a zero-mass operand", [&] {
+    auto changed = active.data();
+    const auto factor =
+        Json::array({"max", 1, Json::array({"div", 1, "mass"})});
+    auto &acceleration = changed["formulas"]["acceleration"];
+    acceleration = Json::array({"mul", factor, 4, 2});
+    const auto finite = load_rules(canonical_json(changed), schema);
+    require(finite.ok(), "The finite multiplication must load as rules");
+
+    const auto blank = canonical_json(blank_blueprint(*finite.value));
+    const auto wren = read("fixtures/v3/apsis-wren-definition-v3.json");
+    const auto computed = perf(wren, *finite.value, schema);
+    require(computed.at("pass") == true &&
+                computed.at("data").at("performance").at("acceleration") == 8,
+            "Wren's positive mass leaves a finite product");
+    constexpr auto output = "/performance/scenarios/current/acceleration";
+    output_unavailable(perf(blank, *finite.value, schema), output,
+                       "acceleration");
+
+    // Once the inner division computes, max guarantees a factor of at least
+    // one. The product still exceeds the finite double range.
+    acceleration[2] = 1e308;
+    const auto overflowing = load_rules(canonical_json(changed), schema);
+    require(overflowing.ok(), "Finite factors must load as rules");
+    for (const auto &source : {wren, blank}) {
+      const auto rejected = perf(source, *overflowing.value, schema);
+      formula_error_at(rejected, "/formulas/acceleration", output);
+    }
+  });
+
   suite.run(
       "Wayfarer engine-less station preserves valid structure and F20", [&] {
         // Ordinary import accepts the historical source; perf must derive
