@@ -429,18 +429,19 @@ warnings; active rule severities determine whether a finding fails the result.
 Structural validation and docking behavior remain as recorded in F23.
 
 The comparison baseline is the prototype's preserved `derived.performance`
-output in all five canonical v3 definitions. Read-only recomputation from their
-blueprints with v4 formula trees matches every defined scenario, jump, sublight,
-and power metric within `numeric.epsilon`. No v3 golden is edited. Current
-mass, acceleration, and range are:
+output in all five canonical v3 definitions. The owner's dry-mass ruling in
+the #99 design note applies to space acceleration and theoretical jump range in
+every load scenario. The other defined scenario, jump, sublight, and power
+metrics continue to use the v3 values within `numeric.epsilon`. The table gives
+the v4 current loaded mass and the two dry-mass results.
 
 | Example | Current mass | Acceleration | Range | v4 cost (cr) |
 | --- | ---: | ---: | ---: | ---: |
-| Wren | 66.3 | 3.619909502 | 1.508295626 | 29,080 |
-| Skiff | 8.75 | 2.057142857 | 0 | 5,470 |
-| Kestrel Tender | 134.45 | 1.785050205 | 1.115656378 | 64,330 |
+| Wren | 66.3 | 3.883495146 | 1.618122977 | 29,080 |
+| Skiff | 8.75 | 2.181818182 | 0 | 5,470 |
+| Kestrel Tender | 134.45 | 1.861186506 | 1.163241566 | 64,330 |
 | Wayfarer Anchorage | 152.45 | 0 | 0 | 72,310 |
-| Rustbucket | 62.6 | 0.287539936 | 4.792332268 | 13,530 |
+| Rustbucket | 62.6 | 0.289855072 | 4.830917874 | 13,530 |
 
 F01's five explicit v4 prices are 0.5 J = 1,500, 1.0 J = 2,500,
 1.5 J = 3,750, 2.0 J = 5,000, and 3.0 J = 7,500 cr. Only Kestrel Tender's
@@ -449,7 +450,7 @@ costs are unchanged. Prices come directly from the active catalogue.
 
 Rustbucket retains its historical v3 jump `power_shortfall` warning: supply 12,
 jump demand 16.2, margin −4.2. It also lacks jump fuel despite a theoretical range
-of about 4.7923. This evidence remains intact; v4 severities come from the active
+of about 4.8309. This evidence remains intact; v4 severities come from the active
 rules. Its structural `missing_airlock` and three `unreachable_component` findings
 remain errors under the shipped rules. Migration does not repair its geometry.
 Skiff retains its `no_cargo` advisory and has no jump drive.

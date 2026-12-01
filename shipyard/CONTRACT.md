@@ -210,9 +210,11 @@ The `apsis-shipyard-result-v1` envelope identifies operation `perf`, active rule
 and sorted issues. On successful calculation, `data.performance` and
 `data.definition.derived.performance` contain current/empty/half/full mass,
 thrust, acceleration, theoretical jump range, propellant, jump charges, endurance,
-and idle/cruise/jump supply and demand. The definition retains recomputed direct
-costs; reported jump-drive costs use active part prices, including all five
-explicit range/price entries, without interpolation.
+and idle/cruise/jump supply and demand. Space acceleration and theoretical jump
+range use the design's dry mass, including carried craft dry mass. Cargo and fuel
+fills change the reported loaded mass without changing either metric. The
+definition retains recomputed direct costs. Reported jump-drive costs use active
+part prices, including all five explicit range/price entries, without interpolation.
 
 `data.ready` reflects structural and performance issues at active severities;
 `data.jumpReady` additionally requires a drive, a currently loaded jump, and
