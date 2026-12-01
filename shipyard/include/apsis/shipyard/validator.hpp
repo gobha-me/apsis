@@ -18,9 +18,11 @@ struct DockOptions {
     bool matchingAirlock = true;   // F18(c): matching airlock, with port alignment decided and hangar alignment pending F21
     bool approachClearance = true; // F18(d): selected target's approach
 };
-// With defaults (a) includes every structural fault. Disabling (b) or (d)
-// also disables that selected target's corresponding finding inside (a), so
-// duplicate reports cannot mask independent checks. Other modules are checked.
+// Check (a) runs the ordinary structural checks on both designs. Disabling (b)
+// or (d) suppresses the corresponding finding for the selected host target in
+// (a). With (c) enabled for a port, (a) also checks crew access and clearance
+// on the same aligned visitor airlock. Disabling (c) omits only those extra
+// port-alignment findings from (a).
 
 // Both operations return the DESIGN.md apsis-shipyard-result-v1 JSON envelope.
 // They always normalize with active rules, never trust imported cache fields.
