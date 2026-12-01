@@ -91,14 +91,15 @@ std::optional<Issue> check_name(const std::optional<std::string>& name,
 }
 
 std::optional<Issue> regenerate_names(Json& blueprint, const RulesSnapshot& rules,
-                                      std::size_t max_bytes) {
+                                      std::size_t max_bytes,
+                                      bool count_document_overhead = true) {
     auto& decks = blueprint.at("decks");
     // Budget the entire document with empty generated names. Each replacement
     // adds only the encoded contents between the existing quotes.
     for (auto& deck : decks) {
         if (deck.value("nameGenerated", false)) deck.at("name").get_ref<std::string&>().clear();
     }
-    const auto base_bytes = canonical_json(blueprint).size();
+    const auto base_bytes = count_document_overhead ? canonical_json(blueprint).size() : 0;
     if (base_bytes > max_bytes)
         return detail::error("resource_limit", "JSON exceeds the operational byte limit.");
     auto remaining_bytes = max_bytes - base_bytes;
@@ -168,7 +169,7 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
-    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes))
+    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes, false))
         throw std::length_error(issue->message);
     return blueprint;
 }

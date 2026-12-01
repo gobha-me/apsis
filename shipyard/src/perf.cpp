@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <stdexcept>
 
 namespace apsis::shipyard {
 namespace {
@@ -23,6 +25,28 @@ Json envelope(const RulesSnapshot& rules, std::vector<Issue> issues, Json data) 
         {"issues", std::move(issues)}, {"data", std::move(data)}};
 }
 } // namespace
+
+Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
+    const auto& active = rules.data();
+    const auto& defaults = active.at("defaults");
+    constexpr std::size_t max_generated_decks = 4096;
+    constexpr std::size_t max_deck_name_bytes = 8 * 1024 * 1024;
+    const auto deck_count = active.at("limits").at("minDecks").get<std::uint64_t>();
+    const auto& deck_name = defaults.at("deckName").get_ref<const std::string&>();
+    if (deck_count > max_generated_decks || deck_name.size() > max_deck_name_bytes / deck_count) {
+        throw std::length_error("Blank blueprint exceeds the operational deck allocation limit.");
+    }
+    Json decks = Json::array();
+    for (std::size_t d = 0; d < deck_count; ++d) {
+        decks.push_back({{"name", deck_name},
+                         {"floors", Json::object()}, {"modules", Json::array()}});
+    }
+    return {{"schema", active.at("schemaIds").at("blueprint")},
+        {"name", defaults.at(type == BlankType::station ? "stationName" : "shipName")},
+        {"buildType", type == BlankType::station ? "station" : "ship"},
+        {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
+        {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
+}
 
 Json perf(std::string_view bytes, const RulesSnapshot& rules,
           const SchemaSet& schemas, LoadFractions loads, InputLimits limits) {
