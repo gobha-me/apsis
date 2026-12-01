@@ -233,6 +233,19 @@ int main() {
       require(error.at("message") == "Formula intermediate result is not finite.",
               "F10 identifies the independently overflowing prefix");
     });
+
+    suite.run(std::string("blank acceleration rejects overflow in ") + op +
+                  " before a zero-mass division", [&] {
+      auto changed = active.data();
+      changed["formulas"]["acceleration"] =
+          Json::array({op, 1e308, 1e308, Json::array({"div", "thrust", "mass"})});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Finite operands must load as real rules");
+      const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                               *loaded.value, schema);
+      formula_error_at(report, "/formulas/acceleration",
+                       "/performance/scenarios/current/acceleration");
+    });
   }
 
   suite.run(
@@ -317,6 +330,83 @@ int main() {
     const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
                              *loaded.value, schema);
     check_f20(report, true);
+  });
+
+  suite.run("a stock engine makes the narrow burn-rate window computable", [&] {
+    auto changed = active.data();
+    const auto divisor = Json::array(
+        {"max", 0, Json::array(
+                       {"min", "burnRate", Json::array({"sub", 0.01, "burnRate"})})});
+    changed["formulas"]["burnSeconds"] = Json::array({"div", "fuel", divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The burn-rate expression must load as real rules");
+
+    const auto control = perf(read("fixtures/v3/apsis-skiff-definition-v3.json"),
+                              *loaded.value, schema);
+    const auto &sublight = control.at("data").at("performance").at("sublight");
+    require(numerically_equal(sublight.at("burnRate").get<double>(), 0.001,
+                              *loaded.value) &&
+                numerically_equal(sublight.at("fullBurnSeconds").get<double>(),
+                                  500, *loaded.value),
+            "Skiff's compact engine and 0.5 t of fuel give a 500 s burn");
+
+    for (const auto &source :
+         {canonical_json(blank_blueprint(*loaded.value)),
+          read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json")}) {
+      const auto report = perf(source, *loaded.value, schema);
+      output_unavailable(report, "/performance/sublight/fullBurnSeconds",
+                         "burnSeconds");
+      output_unavailable(report, "/performance/sublight/currentBurnSeconds",
+                         "burnSeconds");
+      require(!has_issue(report, "formula_error"),
+              "A design without engines has unavailable burn times");
+    }
+  });
+
+  suite.run("a burn-rate divisor beyond the stock input bounds remains F10", [&] {
+    auto changed = active.data();
+    // Even one stock engine per grid cell across all five decks gives at most
+    // 26 * 24 * 5 * 0.004 = 12.48 t/s, below the threshold of 99 t/s.
+    const auto divisor =
+        Json::array({"max", 0, Json::array({"sub", "burnRate", 99})});
+    changed["formulas"]["burnSeconds"] = Json::array({"div", "fuel", divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The burn-rate expression must reach evaluation");
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    const auto &error = formula_error_at(
+        report, "/formulas/burnSeconds", "/performance/sublight/fullBurnSeconds");
+    require(error.at("details").at("denominator") == 0,
+            "The divisor is zero throughout the stock burn-rate domain");
+  });
+
+  suite.run("combined component mass makes the acceleration divisor computable", [&] {
+    auto changed = active.data();
+    changed["formulas"]["structureMass"] = 0;
+    const auto divisor = Json::array({"max", 0, Json::array({"sub", "mass", 90})});
+    changed["formulas"]["acceleration"] = Json::array({"div", 1, divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Component-only mass rules must load");
+
+    const auto control = perf(
+        read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"),
+        *loaded.value, schema);
+    const auto &performance = control.at("data").at("performance");
+    const auto mass = performance.at("currentMass").get<double>();
+    require(numerically_equal(performance.at("dryMass").get<double>(), 94.1,
+                              *loaded.value) &&
+                mass > 90 &&
+                numerically_equal(performance.at("acceleration").get<double>(),
+                                  1 / (mass - 90), *loaded.value),
+            "Wayfarer's combined parts give enough mass for valid acceleration");
+
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    output_unavailable(report, "/performance/scenarios/current/acceleration",
+                       "acceleration");
+    require(report.at("data").at("performance").at("acceleration") == "n/a" &&
+                !has_issue(report, "formula_error"),
+            "The same active formula leaves acceleration unavailable on a blank");
   });
 
   struct BoundedDesign {
@@ -552,6 +642,63 @@ int main() {
     formula_error_at(perf(blueprint, *invalid.value, schema), "/formulas/deltaV",
                      "/performance/sublight/deltaV");
   });
+
+  struct ScenarioLoad {
+    const char *mass_input;
+    LoadFractions empty;
+    LoadFractions half;
+    double half_mass;
+  };
+  for (const auto &load : {
+           ScenarioLoad{"sublightFuelMass", {.sublightFuel = 0},
+                        {.sublightFuel = 0.5}, 2},
+           ScenarioLoad{"cargoMass", {.cargo = 0}, {.cargo = 0.5}, 10},
+       }) {
+    suite.run(std::string("Wren keeps zero-mass scenarios with ") +
+                  load.mass_input + " as loaded mass", [&] {
+      auto changed = active.data();
+      changed["formulas"]["loadedMass"] = load.mass_input;
+      changed["formulas"]["deltaV"] = 0;
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Load-dependent mass rules must load");
+      const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+
+      const auto control = perf(source, *loaded.value, schema, load.half);
+      const auto &positive = control.at("data").at("performance");
+      require(control.at("pass") == true &&
+                  positive.at("currentMass") == load.half_mass &&
+                  numerically_equal(positive.at("acceleration").get<double>(),
+                                    240 / load.half_mass, *loaded.value),
+              "A positive override gives Wren computable current acceleration");
+
+      const auto report = perf(source, *loaded.value, schema, load.empty);
+      require(report.at("pass") == true && !has_issue(report, "formula_error"),
+              "An unloaded Wren retains calculated performance");
+      const auto &performance = report.at("data").at("performance");
+      require(performance.at("currentMass") == 0 &&
+                  performance.at("acceleration") == "n/a" &&
+                  performance.at("range") == "n/a",
+              "The current summaries preserve zero mass and unavailable stats");
+      const auto &scenarios = performance.at("scenarios");
+      for (const std::string name : {"current", "empty"}) {
+        require(scenarios.at(name).at("mass") == 0,
+                "The unloaded scenario retains numeric zero mass");
+        const auto path = "/performance/scenarios/" + name;
+        output_unavailable(report, path + "/acceleration", "acceleration");
+        output_unavailable(report, path + "/range", "range");
+      }
+      for (const auto *name : {"half", "full"}) {
+        const auto &scenario = scenarios.at(name);
+        const auto mass = scenario.at("mass").get<double>();
+        require(mass == load.half_mass * (std::string_view(name) == "full" ? 2 : 1) &&
+                    numerically_equal(scenario.at("acceleration").get<double>(),
+                                      240 / mass, *loaded.value) &&
+                    numerically_equal(scenario.at("range").get<double>(),
+                                      100 / mass, *loaded.value),
+                "Loaded scenarios retain their numeric acceleration and range");
+      }
+    });
+  }
 
   // Decisions: Luna, under owner delegation 2026-11-23. Expectations below
   // come from zero material, actual rule operands and the public n/a contract.
