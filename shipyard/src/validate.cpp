@@ -23,7 +23,7 @@ Result<ImportedDefinition> import_for_validation(std::string_view bytes,
                                                const Json& load_overrides,
                                                CarriedTotals* performance_totals) {
     RoundedFractions rounded_fractions;
-    auto parsed = parse_definition_json(bytes, limits, rounded_fractions);
+    auto parsed = parse_json_with_rounded_fractions(bytes, limits, rounded_fractions);
     if (!parsed.ok()) return {std::nullopt, std::move(parsed.issues)};
     return import_parsed_definition(*parsed.value, rules, schemas, rounded_fractions,
                                     load_overrides, performance_totals);

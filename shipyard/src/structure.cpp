@@ -449,33 +449,33 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
                 }
             }
             const auto inside_hold = [&](const Rectangle& rectangle) {
-                if (deck_holds.empty()) return false;
-                const auto& on_deck = deck_holds[module.deck];
-                return std::any_of(on_deck.begin(), on_deck.end(), [&](const Rectangle* hold) {
-                    return intersects(*hold, rectangle);
-                });
+                return !deck_holds.empty() && std::ranges::any_of(deck_holds[module.deck],
+                    [&](const Rectangle* hold) { return intersects(*hold, rectangle); });
             };
             const auto face = outward_face(module);
-            module.exterior = !any_in(floors[module.deck], face) && !inside_hold(face);
+            const bool hold_at_face = inside_hold(face);
+            module.exterior = !any_in(floors[module.deck], face) && !hold_at_face;
             const auto clearance = approach(module, grid_width, grid_height);
-            module.clear = !any_in(floors[module.deck], clearance) && !inside_hold(clearance);
+            bool material_clear = !any_in(floors[module.deck], clearance);
             for (const auto other_index : deck_modules[module.deck]) {
                 const auto& other = result.modules[other_index];
-                if (other.id != module.id && intersects(clearance, footprint(other))) module.clear = false;
+                if (other.id != module.id && intersects(clearance, footprint(other))) material_clear = false;
             }
+            module.clear = material_clear && !inside_hold(clearance);
             if (!module.reachable && module.part->value("system", std::string()) != "bridge" &&
                 command != result.modules.end() && options.crewRoutes) {
                 issue("unreachable_component", "The component has no walkable crew route from a command station.",
                       module.path, module_details(module));
             }
-            if (module.part->value("clearApproach", false) && !module.clear && options.approachClearance) {
+            if (module.part->value("clearApproach", false) && !module.clear && options.approachClearance &&
+                !(material_clear && hold_at_face && module.interface == "cargo" &&
+                  module.part->at("docking").at("kind") != "hangar")) {
                 issue("blocked_approach", "The outward approach is obstructed by hull or another component.",
                       module.path, module_details(module));
             }
             if (module.part->contains("docking") && module.part->at("docking").at("kind") == "airlock" &&
                 (!options.crewRoutes || module.reachable) &&
                 (!options.approachClearance || (module.exterior && module.clear))) usable_airlock = true;
-
             if (module.part->value("verticalLink", false)) {
                 const bool lower = module.deck > 0 && ladders.contains({module.deck - 1, module.x, module.y});
                 const bool upper = module.deck + 1 < decks.size() && ladders.contains({module.deck + 1, module.x, module.y});

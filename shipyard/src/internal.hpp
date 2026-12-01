@@ -17,8 +17,8 @@ using CarriedTotals = std::map<std::string, Json, std::less<>>;
 // Raw object properties whose binary64 values round to an integer even though
 // their JSON tokens are fractional. The pointers refer into the parsed object.
 using RoundedFractions = std::vector<const Json*>;
-Result<Json> parse_definition_json(std::string_view bytes, InputLimits limits,
-                                   RoundedFractions& rounded_fractions);
+Result<Json> parse_json_with_rounded_fractions(std::string_view bytes, InputLimits limits,
+                                                RoundedFractions& rounded_fractions);
 // Import bounded parser output, applying load overrides before direct totals.
 Result<ImportedDefinition> import_parsed_definition(const Json& input,
     const RulesSnapshot& rules, const SchemaSet& schemas,

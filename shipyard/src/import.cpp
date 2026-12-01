@@ -499,7 +499,7 @@ Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
 Result<ImportedDefinition> import_definition(std::string_view bytes, const RulesSnapshot& rules,
                                              const SchemaSet& schemas, InputLimits limits) {
     detail::RoundedFractions rounded_fractions;
-    auto parsed = detail::parse_definition_json(bytes, limits, rounded_fractions);
+    auto parsed = detail::parse_json_with_rounded_fractions(bytes, limits, rounded_fractions);
     if (!parsed.ok()) return {std::nullopt, std::move(parsed.issues)};
     return detail::import_parsed_definition(*parsed.value, rules, schemas, rounded_fractions, {});
 }

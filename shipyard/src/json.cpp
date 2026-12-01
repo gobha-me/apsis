@@ -178,8 +178,8 @@ Result<Json> parse_json(std::string_view bytes, InputLimits limits) {
     return parse_bytes(bytes, limits, nullptr);
 }
 
-Result<Json> detail::parse_definition_json(std::string_view bytes, InputLimits limits,
-                                           RoundedFractions& rounded_fractions) {
+Result<Json> detail::parse_json_with_rounded_fractions(std::string_view bytes, InputLimits limits,
+                                                        RoundedFractions& rounded_fractions) {
     auto parsed = parse_bytes(bytes, limits, &rounded_fractions);
     if (parsed.ok())
         std::sort(rounded_fractions.begin(), rounded_fractions.end(), std::less<const Json*>{});
