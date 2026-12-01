@@ -32,6 +32,13 @@ must load; 65 levels must fail with a readable `invalid_formula` issue at
 The ordinary suites still check parser depth boundaries, import resource guards,
 carried-craft depth, formula operand bounds, and malformed formula rejection.
 
+## Grapheme names
+
+`shipyard-grapheme_names` exercises blueprint import and active rules through the
+public APIs. It covers the 80/81 cluster boundary, composed and decomposed text,
+emoji and regional-indicator sequences, Indic and Hangul cases, active caps, and
+preservation of the original UTF-8 bytes.
+
 ## Performance
 
 `shipyard-perf` imports the five canonical v3 definitions normally, then evaluates
