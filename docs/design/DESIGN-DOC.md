@@ -1,4 +1,4 @@
-Agent: Arete (combat timing patched 2026-12-01 ET; fun-pass notes and Structure decision added 2026-12-02 ET)
+Agent: Arete (combat timing patched 2026-12-01 ET; fun-pass notes and Structure decision added 2026-12-02 ET; D1–D5 folded 2026-12-02 ET, D1 amended 08:30 ET)
 # Apsis Design Doc
 
 Layer 9 · written 2026-11-30 · revised 2026-11-30 (layer 9b: sections 2, 3, 8 and 15 sourced from `SOURCES-9b.md`) · for Atlas (design), Argus (tests) and Engine (implementation) · fun-pass review: `FUN-PASS-ARETE-20261202.md` (notes marked "Agent: Arete" below)
@@ -54,7 +54,7 @@ Layers 1 to 4e have no REPORT file in `/config/apsis-sandbox`; their figures cit
 - **Every danger is the pilot's choice.** The universe is generated but known. Jump danger comes from pushing past the drive's range, jumping again while the drive is hot, and jumping blind with poor plotting [SPEC A, notes on layer 5; R6].
 - **Real time on top, a day tick underneath.** The game is real-time flight with accelerated space time; the sim models the economy and its consequences in days, and every player-facing step is an event the game can play one at a time [SPEC scope; SPEC C].
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. Two readings of the bullets above, for the rules to meet. (1) "Every danger is the pilot's choice" means every danger is **shown before the pilot commits**: patrol scans, lost logs, the blockade cargo-loss roll and red misses are rolls, and each must be visible on the plan or the job card. (2) "Fatal hazard" has no definition in this doc. The list of fatal hazards must be written down here (Daedalus to confirm it from the SPEC); I have not invented one. Every death screen names its cause chain. Source: Salen & Zimmerman (discernability), Elias, Garfield & Gutschera. See the fun-pass doc, issue 2.
+> **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D1 and D2. (1) "Every danger is the pilot's choice" means every danger is **shown before the pilot commits**: patrol scans, lost logs, the blockade cargo-loss roll and red misses are rolls, and each must be visible on the plan or the job card. (2) Fatal hazards are listed in D2 (section 1.2). Every death screen names its cause chain. Bankruptcy is a setback, not an ending (D1). Source: Salen & Zimmerman (discernability), Elias, Garfield & Gutschera.
 
 **Why it is built this way.** The v0.20 prototype showed one build winning for 10 of 11 styles, stealth losing its slot everywhere, and only about 4% of smuggling departures logged [SPEC E3; v020/README20.md]. v2 is a clean C++23 rebuild meant to become the real game core, with rules chosen so that builds differ, logs make tradeoffs, and exploration pays [SPEC intro; SPEC E3].
 
@@ -62,7 +62,21 @@ Layers 1 to 4e have no REPORT file in `/config/apsis-sandbox`; their figures cit
 
 Decision · Arete · 2026-12-02 07:33 ET · FTL, Hades · Apsis is a roguelite with a known, reachable completion and a light story spine; runs are open-ended; lore fragments unlock across runs to explain why the world works as it does; lore content is Dreamer's.
 
-> **Agent: Arete** · 2026-12-02 ET · constraints that follow, for Daedalus and Atlas to confirm, not new rules. (a) The **completion condition** is not named yet; it must be a game state, not a story beat. A proposal is in the fun-pass doc (reach and chart a far pocket and bring the data home). (b) Lore unlocks live **outside** the deterministic sim, so a save stays seed plus action log and no digest moves; Daedalus to confirm feasibility. (c) Lore gives **information, never power**, so the cross-run layer cannot become a grind or a dominant strategy. (d) This keeps the stance in 2.1 ("roguelike, lore-heavy, not campaign-driven"): no campaign, but a reachable ending.
+> **Agent: Arete** · 2026-12-02 ET · constraints that follow. (a) The **completion condition** is not named yet; it must be a game state, not a story beat. A proposal is in the fun-pass doc (reach and chart a far pocket and bring the data home). (b) Lore unlocks live **outside** the deterministic sim (D3, standing). (c) Lore gives **information, never power**, so the cross-run layer cannot become a grind or a dominant strategy. (d) This keeps the stance in 2.1 ("roguelike, lore-heavy, not campaign-driven"): no campaign, but a reachable ending.
+
+### 1.2 Decisions D1–D5 (2026-12-02 ET)
+
+Agent: Arete
+
+**D1 · Bankruptcy is a setback, not an ending.** Decision · Arete · 2026-12-02 08:25 ET, amended 08:30 ET · Elias, Garfield & Gutschera (catch-up, snowballing); Burgun (no decision in a slow loss); FTL and XCOM post-mortems (losses come from visible choices); the standing rule that only death ends a run · Ten years of continuous debt ending a career is a slow loss the player can't make a decision about, and it breaks the rule that only death ends a run. New rule: at the 10-year mark the ship is repossessed and sold, and the debt is written down by the sale value. Any remainder is forgiven, and the pilot restarts on the free starter with a visible bankrupt mark. A second bankruptcy while the mark is active does **not** end the career: it sends the pilot into the 0.11 debtors' prison setback (a deterministic timed exit), then a restart on the free starter with the mark renewed. Before 0.11 ships, it repeats the first-bankruptcy setback. Mark values are accepted as placeholders behind `bankruptMark` (default on): new debt is capped at the starter refit cost for 5 years; insurance and tow premiums are +50% while the mark is active; standing drops 1 tier and can be re-earned; after 5 debt-free years the mark clears and the bankruptcy count resets. The debt clock shows years in debt against the 10-year limit, and must be on screen from the first year in debt. The write-down is the way back from the free-starter garnish trap. 1.0 criterion 3 is unchanged. If the layer-8 core in #102 changes the debt path, D1 is revised, not reopened from scratch.
+
+**D2 · Death list for the 0.5 readout.** Decision · Arete · 2026-12-02 08:25 ET · Daedalus's read of `endCareer` on main; Salen & Zimmerman (discernability); Elias, Garfield & Gutschera · The 0.5 pre-commit death-risk readout covers only what is in code today: loss in space with life support out, and a bad landing in nebula or rogue fields (2‰). The "crew route >400‰ is death" line is **not a 0.5 rule**; it is planned for 0.12 (crew) and stays out of the readout until it exists. The readout uses analytic odds, never a dry-run, because a dry-run would leak the seeded outcome. Every death screen names its cause chain. If the layer-8 core in #102 changes the fatal paths, D2 is revised, not reopened from scratch.
+
+**D3 · Lore unlocks live outside the sim.** Decision · Arete · 2026-12-02 08:25 ET · FTL, Hades; the Structure decision in 1.1 · Standing rule: lore unlocks live outside the deterministic sim. The sim never reads the unlock store, and unlocks never change rules or odds. A save stays seed plus action log.
+
+**D4 · State-gated opening, 360-day clock as fallback.** Decision · Arete · 2026-12-02 08:25 ET · OSR (limits from state, not an arbitrary clock); Koster · The opening is gated on state (the first dark out-and-back sold, or a delivery count), with the existing 360-day clock as the fallback. The expected pilot-digest move is accepted. Time-skip is approved as plain ticks.
+
+**D5 · Player-grade archetypes, report-only.** Decision · Arete · 2026-12-02 08:25 ET · Elias, Garfield & Gutschera (dominant strategy); Burgun · Add player-grade archetypes as a report only, after S_COUNT, against the 9 styles on main. No tuning from them.
 
 ---
 
@@ -155,7 +169,7 @@ Decision · Arete · 2026-12-02 07:33 ET · FTL, Hades · Apsis is a roguelite w
 - Show the jump bands before every jump; green should look safe because it is safe (a beacon at proper distance always lands clean) [SPEC B1; R6].
 - Warn a player who flies an explorer with reckless habits. The pathfinder-with-reckless-habits mix strands on 33% of deep runs and 149 of 150 die [R6; R8].
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. The second "feel call" above (warn a player who flies an explorer with reckless habits) is a **0.5 requirement**, not an optional recommendation: it is how a death on a deep run stays explainable. The warning shows the estimated death risk and the life-support days against the rescue time **before the pilot leaves the anchor**, using numbers the sim already has. Source: Salen & Zimmerman; Elias, Garfield & Gutschera. Fun-pass issue 2.
+> **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D2. The second "feel call" above (warn a player who flies an explorer with reckless habits) is a **0.5 requirement**, not an optional recommendation: it is how a death on a deep run stays explainable. The 0.5 readout uses the D2 death list (loss in space with life support out; a bad landing in nebula or rogue fields at 2‰) and analytic odds, never a dry-run. It shows the estimated death risk and the life-support days against the rescue time **before the pilot leaves the anchor**. Crew-route death is not in the 0.5 readout (planned for 0.12). Source: Salen & Zimmerman; Elias, Garfield & Gutschera. Fun-pass issue 2, resolved by D2.
 
 ---
 
@@ -214,7 +228,7 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 | Rule | Why |
 | --- | --- |
 | Every rule has a switch; every number is a vetoable placeholder; KISS [HANDOFF §1] | Lets any number be vetoed and lets every rule be measured by turning it off (the E4 ablations). |
-| Death is the only end state; debt, impound and exile are setbacks [SPEC scope] | A run should never be lost to bookkeeping. The player should always be able to fly on. |
+| Death is the only end state; debt, impound, exile and bankruptcy are setbacks [SPEC scope; D1] | A run should never be lost to bookkeeping. The player should always be able to fly on. Ten years of continuous debt is the D1 bankruptcy setback, not an ending. |
 | Impound and repossession are one rule: `toStarter(W, why)` [HANDOFF §1; README 4d] | Either way the pilot gets the same beat-up free starter with a full tank. One path, one set of tests. |
 | Credit is 50% of improvements; the free starter is never borrowable [SPEC B6; SPEC P; README bubbles] | Debt can only take what was added, so a broke pilot always keeps a ship. |
 | Rescue is billed at the dock [SPEC B6] | The pilot chooses how to pay (wallet, debt, sell cargo, strip parts) when safe, not mid-crisis. |
@@ -269,16 +283,16 @@ Full detail and the band design are in section 6. The rules:
 - **Distress beacon:** response is fast within 1 J of a lane or lit beacon; deep in the black it is 10 days plus 30 per blind jump out [SPEC B6; SPEC P; README L3].
 - **Price:** the crew's jumps out and back, each priced by its own misjump risk, plus the tow. A beacon leg (10‰) costs 600, a blind leg (40‰) 1,500; four blind jumps out come to about 12,500 with the tow [SPEC B6; SPEC P; README L3; README bubbles].
   - **Why priced, not flat:** rescue is a real operation with risk to its crew; the price makes deep flying a decision [SPEC B6; SPEC scope].
-- **Two kinds of risk named apart:** *pilot risk* is the style's own flying (plotting, how low it lets the tank run, whether it heeds the warning); *crew risk* is the crew's call: a crew route adding up to more than 400‰ is too risky to fly, and that is death [SPEC B6; README 4b].
+- **Two kinds of risk named apart:** *pilot risk* is the style's own flying (plotting, how low it lets the tank run, whether it heeds the warning). *Crew risk* — a crew route adding up to more than 400‰ is too risky to fly, and that is death — is **planned for 0.12 (crew), not a 0.5 rule**, and stays out of the 0.5 death-risk readout until it exists (D2) [SPEC B6; README 4b].
 - **Life support days** come from the hull (Light 60, Medium 90, Heavy 120), plus 50% where decks can be cut off (Medium, Heavy), refit points, and the suit and seat [SPEC B6; README L4a].
 - **Deep strandings:** the crew comes out along the charted deep jumps; each deep leg is priced as a blind leg in range (3,000 out and back) and adds 30 days of response. A Light hull can't wait out the roughly 130 days a crew needs to reach a pocket [SPEC B6; R5].
 - **Dearer pushing (`pushcost`, layer 8):** a stranding on an ordinary trip flown strained (past rated range, a double jump, or blind past the green limit) is billed 100% more (`strandPushPct`). Deep runs are excluded, because their crew legs are already priced blind at the cap [SPEC B6; R8].
   - **Why:** the layer-7 map showed rescue as the one cheap part of the reckless's jump risk (36–64 a year). With the surcharge its jump cost (649 a year) is about its law cost (600) [R7; R8].
-- **Debt never ends a run.** Fines and fuel when broke may go on debt automatically; a rescue does not. While anything is owed, the lender takes a cut of every payout (25% garnish) plus 1% a month interest. Too long over the limit (90 days) or 10 years in continuous debt means repossession to the free starter; warnings at 5, 8 and 9 years. A bare starter is never repossessed [SPEC B6; SPEC P; README bubbles; README L3].
-  - **Why:** "new hotness back to noob" is a setback the player recovers from; a trapping debt would be an end state by another name [SPEC B6; R4f].
+- **Debt never ends a run.** Fines and fuel when broke may go on debt automatically; a rescue does not. While anything is owed, the lender takes a cut of every payout (25% garnish) plus 1% a month interest. Too long over the limit (90 days) still means repossession to the free starter; warnings at 5, 8 and 9 years. A bare starter is never repossessed for being a starter [SPEC B6; SPEC P; README bubbles; README L3]. **Ten years of continuous debt is a setback, not an ending (D1, amended 08:30 ET):** the ship is repossessed and sold, the debt is written down by the sale value, any remainder is forgiven, and the pilot restarts on the free starter with a visible bankrupt mark (`bankruptMark`, default on). A second bankruptcy while the mark is active sends the pilot into the 0.11 debtors' prison setback (a deterministic timed exit), then a restart on the free starter with the mark renewed; before 0.11 ships, it repeats the first-bankruptcy setback. Placeholders: new debt is capped at the starter refit cost for 5 years; insurance and tow premiums are +50% while the mark is active; standing drops 1 tier and can be re-earned; after 5 debt-free years the mark clears and the count resets. The debt clock shows years in debt against the 10-year limit, on screen from the first year in debt. See section 1.2.
+  - **Why:** "new hotness back to noob" is a setback the player recovers from; a trapping debt, or a slow loss the player can't decide about, would be an end state by another name [SPEC B6; R4f; D1].
 - **Tow insurance:** a 30-a-month premium pays rescue bills up to 5,000 a claim [SPEC P; README bubbles].
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. (1) The "crew route over 400‰ is death" rule and the life-support clock must be **visible before commit** (plan screen and point-of-no-return warning), or the death is unexplainable. (2) **Open fact for Daedalus:** this section does not say whether repossession clears the debt. If it does not, a pilot on the free starter pays 25% garnish on every payout with no way back, which would be a loss that compounds; state the answer here. (3) Every timer here (90 days, 10 years, warnings at 5, 8 and 9 years) needs a player-time translation. Source: Elias, Garfield & Gutschera (a snowball needs a catch-up path); Koster. Fun-pass issues 2, 4 and 5.
+> **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D1 and D2. (1) The "crew route over 400‰ is death" line is **planned for 0.12, not a 0.5 rule**, and is out of the 0.5 readout until crew exists (D2). The life-support clock and the D2 death list must be **visible before commit**. (2) D1 settles the debt-after-repossession fact: at the 10-year mark the ship is sold, the debt is written down, any remainder is forgiven, and the pilot restarts on the free starter with a bankrupt mark. A second bankruptcy is a setback (0.11 debtors' prison, or a repeat of the first setback until 0.11 ships), never an ending. (3) The debt clock shows years against the 10-year limit. Other timers still need a player-time translation. Source: Elias, Garfield & Gutschera (a snowball needs a catch-up path); Koster. Fun-pass issues 2 and 5, resolved by D2 and D1.
 
 ### 5.5 Law: heat, warrants, exile (SPEC A6–A11, B3, calls 4d–4f)
 
@@ -312,7 +326,7 @@ Full detail and the band design are in section 6. The rules:
 ### 5.7 Jobs, rendezvous, stacking and cover (`meet`, `stack`, `cover`, SPEC A19, B3, B4)
 
 - **Job kinds:** haul, courier package, spy, toll-dodge, floor job. Courier and spy unlock after a set number of deliveries [SPEC A19]. Emergency jobs pay a ×2 bonus; blockade ×3 with a 6% cargo-loss risk [README L3].
-- **New pilots** see only posted jobs to lit systems within effective range for their first 360 days [SPEC E6; README L3]. **Why:** the intended opening (survey nearby bodies, one dark out-and-back, then the board opens) [SPEC E6].
+- **New pilots** see only posted jobs to lit systems within effective range for their first 360 days [SPEC E6; README L3]. **Why:** the intended opening (survey nearby bodies, one dark out-and-back, then the board opens) [SPEC E6]. **D4:** the opening is gated on state (the first dark out-and-back sold, or a delivery count), with this 360-day clock as the fallback. The expected pilot-digest move is accepted. Time-skip is approved as plain ticks. See section 1.2.
 - **Rendezvous** are offered when a direct run would leave a standing log or arrive 2 J or more deep: a meet within 1 J of the destination's border, a 10-day window, no log at the meet, pay = direct pay + the extra legs + 25%. A missed meet fails the job with no charge [SPEC B3; SPEC P; README L4a].
   - Layer 8: meet jobs pay 140.8–190.3 a day against 105.5–137.3 direct for every law style (met) [e3e4_l8.txt; R8].
 - **Stacked jobs (B4 in full, layer 7):** a manifest is a lead job plus any number of further jobs; at most one courier or spy job, and it leads, because the law reads the lead job. A rendezvous flies alone. Lots are bound for a stop; what is left there becomes the pilot's own. Every stop is a dock; the pilot flies one leg at a time and may re-plan at each stop; deadlines are checked at each dock [SPEC B4; R7].
@@ -322,6 +336,8 @@ Full detail and the band design are in section 6. The rules:
 - **Cover:** a legal haul sharing the departure and a destination with a contraband job halves that job's departure heat and the scan odds on the shared legs. Layer 8: 11.6 heat a run with cover against 23.2 without, 50% less (E3 wants 30%: PASS) [SPEC B4; R8].
 - **Seizure** takes the contraband only; legal jobs fly on [SPEC B4].
 - **E3 "stacked jobs used"** is now read as "can stack" (Luna, option b); the 25% use row misses (0.6–3.6% of laden trips) and is not tuned. See section 12.1 [Luna 2026-11-30; R8].
+
+> **Agent: Arete** · 2026-12-02 ET · D4. The 360-day opening clock stays as the fallback; the opening itself is gated on state, and time-skip is approved as plain ticks. See section 1.2.
 
 ### 5.8 Exploration: dark systems, pockets, deep runs (`pockets`, `farpay`, SPEC A12, A17, B7)
 
@@ -516,7 +532,7 @@ This list is not yet decided [S9b §4, "What is not decided"]. It is built from 
 7. Exploration: body surveys, dark-system charts, deep scans, pockets and deep runs [SPEC B7; SPEC B8; R5; R6].
 8. The world on its own: factions, intents, stances, scuttling, war [SPEC B5].
 
-**Out of 0.5** (per the sources): combat, bounty hunters, resisting patrols [SPEC A10]; prison [SPEC scope]; multiple ships per pilot [HANDOFF §6]. **Not out of the game:** all three are scheduled before 1.0. Ruling (2026-11-30) and the roadmap: combat at 0.10, prison at 0.11 (a setback with a timed exit, never an end state), multi-ship and crew at 0.12 (the player manages the crew, the bots do 99% of the crew work) [Ruling (2026-11-30); ROADMAP-0.5-1.0.md]. *Agent: Arete, 2026-12-02 ET.*
+**Out of 0.5** (per the sources): combat, bounty hunters, resisting patrols [SPEC A10]; prison [SPEC scope]; multiple ships per pilot [HANDOFF §6]. **Not out of the game:** all three are scheduled before 1.0. Ruling (2026-11-30) and the roadmap: combat at 0.10, prison at 0.11 (a setback with a timed exit, never an end state; D1 uses the 0.11 debtors' prison for a second bankruptcy), multi-ship and crew at 0.12 (the player manages the crew, the bots do 99% of the crew work) [Ruling (2026-11-30); ROADMAP-0.5-1.0.md]. *Agent: Arete, 2026-12-02 ET.*
 
 **Optional for 0.5 (open call):** the drifting-lock mini-game (the hook `A_LOCK` exists; bots use plotting as the proxy) [SPEC B1; R6].
 
@@ -755,7 +771,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 - **Recommendation:** leave the law styles' bot build order as it is for this doc. Changing it is a payout call. Argus and Engine should treat the bots' smuggling pay as a floor for what a player can earn, not a ceiling [BRIEF-9].
 - **Not tuned in this layer.**
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): the range cliff is fine.** Not reopened. What this section also shows is that the balance gates are bot gates, and a player-grade build is outside what they measure. Proposal (report only, no tuning): add player-grade archetypes to the batch and report them beside the bots; if a counterweight is ever needed, use enforcement, not pay. Source: Elias, Garfield & Gutschera (dominant strategy); Burgun. Fun-pass issue 1.
+> **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D5. Status: **Ruling (2026-11-30): the range cliff is fine.** Not reopened. What this section also shows is that the balance gates are bot gates, and a player-grade build is outside what they measure. **D5:** player-grade archetypes are a report only, after S_COUNT, against the 9 styles on main; no tuning from them. If a counterweight is ever needed later, use enforcement, not pay. Source: Elias, Garfield & Gutschera (dominant strategy); Burgun. Fun-pass issue 1. See section 1.2.
 
 ### 12.3 Judgement and jump-lock tiers (layer-7 decision #3)
 
@@ -828,7 +844,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 - **Pathfinder speed** is 6.71 ms per pilot-year native, over the 5 ms goal (it was over before the packer) [R8; SPEC D].
 - **Spacing bands** widened since layer 6 (4.99× / 1.82× / 1.18× at layer 8); reckless gaining on spread maps is accepted, and spacing is used as a region-design lever [R8; R4f; R5].
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: (1) **Multi-ship and crew are in** (Ruling (2026-11-30); 0.12), so "a gap for later" now reads as "scheduled at 0.12". (2) The reckless-deep-flying warning is a **0.5 requirement**, not just a UI recommendation: the pre-commit readout is how a death on a deep run stays explainable (see the note in 3.3). Fun-pass issues 2 and 5.
+> **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D2. Status: (1) **Multi-ship and crew are in** (Ruling (2026-11-30); 0.12), so "a gap for later" now reads as "scheduled at 0.12". The "crew route >400‰ is death" line moves with crew: planned for 0.12, not a 0.5 rule (D2). (2) The reckless-deep-flying warning is a **0.5 requirement**: the pre-commit readout uses the D2 death list and analytic odds (see the note in 3.3 and section 1.2). Fun-pass issue 2, resolved by D2.
 
 ---
 
@@ -911,7 +927,7 @@ Reported honestly, as the briefs ask [BRIEF-9; BRIEF-9b].
 - **Deep scan:** a risk-priced scan of a dark system's bodies, sold to great houses [SPEC B8].
 - **Manifest / lots:** the jobs and cargo lots on one flight plan [SPEC B4].
 - **Cover:** legal cargo bound for the package's stop, halving its heat and scan odds [SPEC B4].
-- **`toStarter`:** the one setback path: impound or repossession strips the ship to the free starter [HANDOFF §1].
+- **`toStarter`:** the one setback path: impound or repossession strips the ship to the free starter [HANDOFF §1]. Under D1, a 10-year bankruptcy also goes through repossession and sale, writes the debt down, and restarts on the free starter with a bankrupt mark; it does not end the career.
 - **Wide / curated:** 150 random worlds (govern gates) / 7 maps × 3 starts (report-only) [HANDOFF §1].
 - **Smuggler gate:** reckless median 1.5–2× the hauler, below the builder, widest spread [SPEC B5; README 4d].
 - **Range cliff:** the law styles' courier pay multiplying once their ship's range rises [R8].

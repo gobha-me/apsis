@@ -22,12 +22,12 @@ Sections 9, 10, 12.2 and 12.6 gate balance on 11 bots, and the doc itself admits
 - **Sources:** Elias, Garfield & Gutschera (dominant strategies); Burgun (meaningful decisions need more than one viable option); Schell (Lens of Balance); Factorio Friday Facts (balance the optimal player, not the average one).
 - **Needs from:** Argus (batch probe), Daedalus (feasibility: the batch already exists, this is new archetypes only). No milestone change.
 
-### 2. Deaths the player can't see coming (fix, applied as a note; one part flagged)
+### 2. Deaths the player can't see coming — resolved by D2
 
-Section 1 says death comes "only from being lost in space or from a fatal hazard". The doc never defines a fatal hazard (the word appears once). Section 5.4 says a crew route over 400 per mille "is too risky to fly, and that is death", which is invisible unless the UI shows it first. Section 12.11 records that pathfinder jobs flown with reckless habits strand on 33% of deep runs and 149 of 150 die, and answers it with "a UI warning, no rule change", while section 3.3 calls the warning a "recommendation". For a roguelite this is the one place the standard ("no unexplainable death") is at risk, and a death that arrives from a hidden number is the Shadow-Wars problem.
-- **Fix (applied):** the pre-commit death-risk readout for deep runs and strained jumps is a **0.5 requirement, not a recommendation**, and every death screen names its cause chain. The "fatal hazard" list must be written down in the doc (a proposal for Daedalus to confirm against the SPEC; I did not invent one).
-- **Sources:** Salen & Zimmerman (meaningful play needs discernable outcomes and integrated consequences); Elias, Garfield & Gutschera (uncertainty from game state is fun, uncertainty about what the player was told is not); FTL (every death is traceable to a visible choice: fuel, jump, shield); Burgun.
-- **Needs from:** Argus (the warning is testable as a gate), Daedalus (what a fatal hazard is today).
+Section 1 said death comes "only from being lost in space or from a fatal hazard", and the list was undefined. Section 5.4 treated a crew route over 400 per mille as death, which would be invisible unless the UI showed it first. Section 12.11 recorded that pathfinder jobs flown with reckless habits strand on 33% of deep runs and 149 of 150 die.
+- **Resolved by D2** (Decision · Arete · 2026-12-02 08:25 ET): the 0.5 pre-commit death-risk readout covers only what is in code: loss in space with life support out, and a bad landing in nebula or rogue fields (2‰). The "crew route >400‰ is death" line is **not a 0.5 rule**; it is planned for 0.12 (crew) and stays out of the readout until it exists. The readout uses analytic odds, never a dry-run. Every death screen names its cause chain. The deep-run warning remains a 0.5 requirement. If #102 changes the fatal paths, D2 is revised, not reopened from scratch.
+- **Sources:** Salen & Zimmerman (meaningful play needs discernable outcomes and integrated consequences); Elias, Garfield & Gutschera (uncertainty from game state is fun, uncertainty about what the player was told is not); FTL (every death is traceable to a visible choice: fuel, jump, shield); Burgun; Daedalus's read of `endCareer` on main.
+- **Needs from:** Argus (the warning is testable as a gate). The fatal-hazard list is settled for 0.5 by D2, subject to the #102 re-check.
 
 ### 3. Options that can only lose (flag four; each stays, per the rulings, but each needs an honest job)
 
@@ -47,12 +47,12 @@ A choice that is never right is a false choice. Four appear in the doc:
 - **Sources:** Burgun; Koster (grind is a learned pattern with nothing left to learn); OSR principle (limits come from the fiction or the technology, not from a balance sheet); Schell (Lens of Balance, Lens of Time).
 - **Needs from:** Argus (the 0.7 floor-job test), Daedalus (feasibility of state gates and a time-skip), Atlas only if a milestone moves (it does not).
 
-### 5. Setbacks with no decision in them, and one possible snowball (flag; mostly 0.11 and 0.12 design rules)
+### 5. Setbacks with no decision in them, and one possible snowball — resolved by D1 (the 0.11 prison proposal remains)
 
-- **Debt after repossession.** The doc says repossession strips the ship to the free starter, and the lender takes 25% of every payout plus 1% a month while anything is owed. It never says whether repossession *clears* the debt. If it does not, a pilot on a starter earning about 1,300 a year pays garnish on every job: a loss that compounds with no way back. **Question for Daedalus** (it is a one-line fact in the code), then the doc must state it. If it clears the debt, say so; if not, that is a bug against "debt never ends a run".
-- **Waiting is not play.** A stranded pilot, a prisoner (0.11) and an exiled pilot all spend long stretches waiting. The doc has the right ingredients for the stranded case (cut-off decks, life support, billing choices) but must make sure they are *actions during the wait*, not just stats. **Rule for 0.11 prison:** a deterministic setback with a timed exit (decided 2026-12-01), plus at least one real decision inside it (serve, pay, work it off), and a player-time length that is short. This is a proposal for the 0.11 design, not a change to the slot.
+- **Debt after repossession — resolved by D1** (Decision · Arete · 2026-12-02 08:25 ET, amended 08:30 ET). Ten years of continuous debt no longer ends a career. At the 10-year mark the ship is repossessed and sold, the debt is written down by the sale value, any remainder is forgiven, and the pilot restarts on the free starter with a visible bankrupt mark. A second bankruptcy while the mark is active does **not** end the career: it sends the pilot into the 0.11 debtors' prison setback (a deterministic timed exit), then a restart on the free starter with the mark renewed. Before 0.11 ships, it repeats the first-bankruptcy setback. Placeholders behind `bankruptMark` (default on): new debt capped at the starter refit cost for 5 years; insurance and tow premiums +50% while the mark is active; standing drops 1 tier and can be re-earned; after 5 debt-free years the mark clears and the count resets. The debt clock shows years in debt against the 10-year limit, on screen from the first year in debt. The write-down is the way back from the free-starter garnish trap. If #102 changes the debt path, D1 is revised, not reopened from scratch.
+- **Waiting is not play.** A stranded pilot, a prisoner (0.11) and an exiled pilot all spend long stretches waiting. The doc has the right ingredients for the stranded case (cut-off decks, life support, billing choices) but must make sure they are *actions during the wait*, not just stats. **Rule for 0.11 prison:** a deterministic setback with a timed exit (decided 2026-12-01; D1 now routes a second bankruptcy through it), plus at least one real decision inside it (serve, pay, work it off), and a player-time length that is short. This remains a proposal for the 0.11 design, not a change to the slot.
 - **Sources:** Burgun; Koster; XCOM and BATTLETECH (attrition is accepted when the player always has a recovery path and can see it); Elias, Garfield & Gutschera (a snowball needs a catch-up path).
-- **Needs from:** Daedalus (the debt fact); Atlas none.
+- **Needs from:** Daedalus (cost and the #102 re-check of the debt path); Atlas none (1.0 criterion 3 is unchanged).
 
 ## Full table
 
@@ -63,7 +63,7 @@ Verdict key: keep / fix / cut / flag. "Applied" means I edited DESIGN-DOC.md; ev
 | 1. Game in one page: pillars (Exploration, Building), arc pilot, hauler, pathfinder | keep | A clear arc and two pillars that the rules serve. | MDA (aesthetics first); Schell (Lens of the Toy) | None. |
 | 1. "Nothing ends a run but death" | keep | Right for a roguelite and fixes "trapping debt". | Hades (setback, not end); FTL | None. Prison at 0.11 must obey it. |
 | 1. "Every danger is the pilot's choice" | fix | Overstated: patrol scans (100 per mille), lost logs, a 6% blockade cargo loss and red misses are rolls. Fine if each is shown first; false if not. | Salen & Zimmerman (discernability) | Read as "every danger is visible before the pilot commits". Proposal only, because it restates a standing line in section 1. |
-| 1. "Fatal hazard" | fix | Undefined. The only named death cause besides being lost. | Burgun; the explainable-death standard | Applied note: list must be written; Daedalus to confirm. |
+| 1. "Fatal hazard" | fix | Was undefined. | Burgun; the explainable-death standard; D2 | Resolved by D2: loss in space with life support out, and a bad landing in nebula or rogue fields (2‰). |
 | 2.1 Lore stance and 2.3 open items | fix | The stance ("lore-heavy, not campaign-driven") fits a light story spine. Missing a known completion. | FTL; Hades | Applied: Structure decision (section 1.1). Lore content stays Dreamer's. |
 | 2.2 The setting as rules; eleven ways to live | keep | Setting is written as rules; each style is an intent, so it tests a decision. | Schell (Lens of Problem Solving) | None. |
 | 3.1 and 3.2 Look, feel, play model | keep | Jump UI is already designed; player gets a window on encounters. | Salen & Zimmerman | Encounter window needs a stated minimum length or a pause, so reaction speed can't decide a result. Proposal for Engine. |
@@ -79,17 +79,17 @@ Verdict key: keep / fix / cut / flag. "Applied" means I edited DESIGN-DOC.md; ev
 | 5.3 Jump units, fuel per jump, drive scaled by mass | keep | Range, mass and drive become one design space. The range cliff is fine by ruling. | Burgun | None. |
 | 5.3 Fuel costs one per jump, whatever the length | keep | Long lanes cost the same fuel but take longer and need range; so range, not fuel, is the constraint. No dominant long-jump line. | Burgun | Argus to confirm there isn't one on the wide sample. |
 | 5.4 Rescue priced by risk, billed at the dock | keep | Makes deep flying a decision and removes a mid-crisis chore. | Burgun; FTL | None. |
-| 5.4 Crew-route over 400 per mille is death | fix | Death by an NPC's decision, shown only if the UI says so. | Salen & Zimmerman | Applied note: show it before commit. |
+| 5.4 Crew-route over 400 per mille is death | fix | Not a 0.5 rule. | Salen & Zimmerman; D2 | Planned for 0.12 (crew); out of the 0.5 readout until it exists (D2). |
 | 5.4 Deep strandings (light hull can't wait out 130 days) | keep | Technical: life support days against rescue time. Explainable if shown. | Elias, Garfield & Gutschera | Show life-support days against rescue ETA at the anchor. |
 | 5.4 `strandPushPct` 100 | keep | Ruling (2026-11-30); 200 and 300 are not distinguishable (t -0.9, -1.1). | Ruling (2026-11-30) | Status note applied in 12.4. |
-| 5.4 Debt: 25% garnish, 1% a month, 90-day and 10-year repossession | flag | Possible snowball if repossession doesn't clear debt. Timers in sim-days. | Koster; Elias, Garfield & Gutschera (catch-up path) | Daedalus: does `toStarter` clear the debt? State it. Give timers a player-time translation. |
+| 5.4 Debt: 25% garnish, 1% a month, 90-day and 10-year repossession | fix | Ten-year continuous debt was an ending, and a leftover debt on the starter would snowball. | Koster; Elias, Garfield & Gutschera (catch-up path); D1 | Resolved by D1 (amended 08:30 ET): write-down and forgive, restart with a bankrupt mark; a second bankruptcy is the 0.11 setback (or a repeat of the first until 0.11 ships), never an ending. |
 | 5.4 Tow insurance | keep | Ruling (2026-11-30). | Ruling (2026-11-30) | Show premium and expected claim. |
 | 5.5 Heat, warrants, exile, impound, offence lapse | keep | Everything short of death recovers; a floor job is always there. Offence lapse was a real fix (careful 67 of 150 impounded down to 0). | Burgun; XCOM (always a path back) | None. |
 | 5.5 Exile 1,800 days, minor lapse 720, inform lockout 3,600 | fix | Fine as rules; unclear in player time. Informing is lopsided (800 against 10 years of the best work). | Koster | Player-time translation; show the lockout on the choice. |
 | 5.5 Enforcement, not pay, brings smugglers down | keep | The right lever: pay stays honest, risk balances it. This is the lever for any player-grade fix (Top 1). | Burgun; Schell (Lens of Risk) | None. |
 | 5.6 Logs read by interest | keep | Gives stealth one clear job and makes smuggling a real decision. | Burgun | None. |
 | 5.6 Double agent log share 66.2% | keep | Ruling (2026-11-30): reported, not tuned. | Ruling (2026-11-30) | Status note applied in 12.9. |
-| 5.7 New-pilot gate: 360 days | fix | A clock, not a reason. | OSR (technical limits); Koster | Gate on state, and show progress. Proposal. |
+| 5.7 New-pilot gate: 360 days | fix | A clock, not a reason. | OSR (technical limits); Koster; D4 | Resolved by D4: state-gated opening, 360-day clock as fallback; time-skip approved as plain ticks. |
 | 5.7 Rendezvous, cover, seizure takes contraband only | keep | Rendezvous and cover are real alternatives to a log. Fail state ("missed meet fails the job, no charge") is gentle and clear. | Burgun | None. |
 | 5.7 Stacked jobs: one courier or spy job, which leads | keep | Technical: the law reads the lead job. | OSR | None. |
 | 5.7 `packFloor` 0 and pay-neutral stacking | flag | A limit that protects a bot gate; used on 0.6 to 3.6% of trips, so almost no decision for bots. | Burgun; Koster | Test lowering the floor job's pay instead of banning stacking it, at 0.7. |
@@ -121,10 +121,10 @@ Verdict key: keep / fix / cut / flag. "Applied" means I edited DESIGN-DOC.md; ev
 ## Other proposals (bigger than a rules edit; not applied)
 
 1. **What "completion" is.** The Structure decision gives the game a known, reachable completion. Someone has to name the condition. A state-based option that reuses what is built: **reach and chart a named far pocket and bring the data home**, which is the FTL flagship idea (a known far goal, a long way through danger) on top of the deep-run rules. This is a proposal for Atlas to accept, with lore content from Dreamer. It needs no new sim rule.
-2. **Cross-run state for lore fragments.** A lore unlock persists between runs, but "a save is seed plus action log" and the digests must not move. The lore state has to live *outside* the deterministic sim. **Daedalus to confirm feasibility.** Design rule: lore unlocks give **information, never power**, so there is nothing to grind and no new dominant strategy (Hades delivers its story through repeated runs; keep Apsis's cross-run layer to information only, so it cannot become a grind).
-3. **Player-grade archetypes** (Top 1), **floor-job pay test at 0.7** (Top 4), **time-skip and player-time translation of timers** (Top 4), **0.11 prison decision rule** (Top 5).
+2. **Cross-run state for lore fragments — resolved by D3.** Lore unlocks live outside the deterministic sim. The sim never reads the unlock store, and unlocks never change rules or odds. Lore still gives **information, never power**.
+3. **Floor-job pay test at 0.7** (Top 4) and the **0.11 prison decision rule** (at least one real decision inside the timed exit) remain proposals. **Player-grade archetypes** are settled by D5 (report-only, after S_COUNT, against the 9 styles on main; no tuning). **Time-skip** is approved by D4 as plain ticks; a player-time translation of the other long timers is still open.
 4. **Encounter window:** a stated minimum, or a pause, so input timing never decides a scan.
-5. **Fatal hazard list** and the **debt-after-repossession fact** (Daedalus).
+5. **Fatal hazard list** and the **debt-after-repossession fact** are settled by D2 and D1, subject to a #102 re-check.
 
 ## What I did not flag, on purpose
 
@@ -135,7 +135,7 @@ Verdict key: keep / fix / cut / flag. "Applied" means I edited DESIGN-DOC.md; ev
 
 ## Needs from others
 
-- **Daedalus (feasibility):** (a) does repossession clear the debt; (b) the fatal hazard list in the code today; (c) lore state outside the sim digests; (d) can the batch take player-grade archetypes; (e) time-skip and state-gated opening feasibility.
-- **Atlas (milestone or scope):** none required. Two optional calls: accept the "completion" proposal above, and agree that the pre-commit death readout is a 0.5 requirement (small UI scope, no new sim).
+- **Daedalus (feasibility):** re-check the debt path and the fatal paths after #102 lands, and revise D1 or D2 if the layer-8 core differs, rather than reopening them from scratch. Cost estimate and scope stay with Daedalus. The #102 re-check is the remaining work on items that D1, D2, D3, D4 and D5 already decide.
+- **Atlas (milestone or scope):** none required. 1.0 criterion 3 is unchanged. One optional call remains: accept the "completion" proposal above. The pre-commit death readout is a 0.5 requirement under D2, not an optional call.
 
 Agent: Arete
