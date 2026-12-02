@@ -3,9 +3,9 @@
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <stdexcept>
-
 namespace apsis::shipyard {
 namespace {
 using Signature = std::set<std::string>;
@@ -286,6 +286,67 @@ Result<double> evaluate_formula(const RulesSnapshot& rules, std::string_view nam
     if (!rules.data().at("formulas").contains(name))
         return {std::nullopt, {error("invalid_formula", "Undefined formula.", path)}};
     return evaluate_formula_operand(rules.data().at("formulas").at(std::string(name)), variables, path);
+}
+std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
+    constexpr auto largest = std::numeric_limits<double>::max();
+    if (upper < -largest || lower > largest) return std::nullopt;
+    return FormulaRange{std::max(lower, -largest), std::min(upper, largest)};
+}
+
+std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges& variables) {
+    if (node.is_number()) return FormulaRange::point(node.get<double>());
+    if (node.is_string()) {
+        const auto input = variables.find(node.get_ref<const std::string&>());
+        if (input == variables.end()) return std::nullopt;
+        return input->second;
+    }
+
+    const auto& op = node[0].get_ref<const std::string&>();
+    constexpr auto infinity = std::numeric_limits<double>::infinity();
+    constexpr auto smallest = std::numeric_limits<double>::denorm_min();
+    auto left = bound_formula(node[1], variables);
+    if (!left) return std::nullopt;
+    if (op == "floor") return FormulaRange{std::floor(left->lower), std::floor(left->upper)};
+    if (op == "ln") {
+        if (left->upper <= 0) return std::nullopt;
+        if (left->lower == left->upper) return FormulaRange::point(std::log(left->lower));
+        const auto lowest = std::max(left->lower, smallest);
+        return FormulaRange{std::nextafter(std::log(lowest), -infinity),
+                            std::nextafter(std::log(left->upper), infinity)};
+    }
+
+    // Evaluate arithmetic extrema in binary64, as in the scalar evaluator.
+    const auto extrema = [](FormulaRange a, FormulaRange b, const auto& operation) {
+        const auto values = std::minmax({operation(a.lower, b.lower), operation(a.lower, b.upper),
+                                         operation(a.upper, b.lower), operation(a.upper, b.upper)});
+        return FormulaRange::finite(values.first, values.second);
+    };
+    for (std::size_t i = 2; i < node.size(); ++i) {
+        auto right = bound_formula(node[i], variables);
+        if (!right) return std::nullopt;
+        if (op == "min") {
+            left = FormulaRange{std::min(left->lower, right->lower), std::min(left->upper, right->upper)};
+        } else if (op == "max") {
+            left = FormulaRange{std::max(left->lower, right->lower), std::max(left->upper, right->upper)};
+        } else if (op == "add") {
+            left = FormulaRange::finite(left->lower + right->lower, left->upper + right->upper);
+        } else if (op == "sub") {
+            if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(0);
+            left = FormulaRange::finite(left->lower - right->upper, left->upper - right->lower);
+        } else if (op == "mul") {
+            left = extrema(*left, *right, [](double a, double b) { return a * b; });
+        } else if (op == "div") {
+            if (right->lower == 0 && right->upper == 0) return std::nullopt;
+            if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(1);
+            if (left->lower == 0 && left->upper == 0) return FormulaRange::point(0);
+            if (right->lower < 0 && right->upper > 0) return FormulaRange::finite(-infinity, infinity);
+            if (right->lower == 0) right->lower = smallest;
+            if (right->upper == 0) right->upper = -smallest;
+            left = extrema(*left, *right, [](double a, double b) { return a / b; });
+        }
+        if (!left) return std::nullopt;
+    }
+    return left;
 }
 } // namespace detail
 bool numerically_equal(double left, double right, const RulesSnapshot& rules) {

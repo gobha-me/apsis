@@ -13,6 +13,16 @@ Result<double> evaluate_formula(const RulesSnapshot& rules, std::string_view nam
                                 const Json& variables);
 Result<double> evaluate_formula_operand(const Json& operand, const Json& variables,
                                         const std::string& path = "");
+struct FormulaRange {
+    double lower;
+    double upper;
+
+    static FormulaRange point(double value) { return {value, value}; }
+    static std::optional<FormulaRange> finite(double lower, double upper);
+};
+using FormulaRanges = std::map<std::string, FormulaRange, std::less<>>;
+// An empty range proves that the expression has no finite result for these inputs.
+std::optional<FormulaRange> bound_formula(const Json& operand, const FormulaRanges& variables);
 // Performance reuses child totals by normalized blueprint path.
 using CarriedTotals = std::map<std::string, Json, std::less<>>;
 // Import bounded parser output, applying load overrides before direct totals.

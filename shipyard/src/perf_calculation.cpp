@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,29 @@ bool uses_variable(const Json& expression, std::string_view variable) {
     return std::any_of(expression.begin() + 1, expression.end(), [&](const Json& operand) {
         return uses_variable(operand, variable);
     });
+}
+
+FormulaRanges point_ranges(const Json& variables) {
+    FormulaRanges ranges;
+    for (const auto& [name, value] : variables.items()) {
+        ranges.emplace(name, FormulaRange::point(value.get<double>()));
+    }
+    return ranges;
+}
+
+double previous_floor_count(double count) {
+    return std::min(count - 1, std::nextafter(count, 0.0));
+}
+
+bool search_floor_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
+    if (counts.lower > counts.upper || !may_resolve(counts)) return false;
+    const auto middle = std::floor(std::midpoint(counts.lower, counts.upper));
+    // Only the scalar evaluator can confirm that a particular design resolves.
+    if (works(middle)) return true;
+    // Beyond binary64's exact integer range, advance by one representable count.
+    const auto next = std::max(middle + 1, std::nextafter(middle, std::numeric_limits<double>::infinity()));
+    return search_floor_counts({counts.lower, previous_floor_count(middle)}, may_resolve, works) ||
+        search_floor_counts({next, counts.upper}, may_resolve, works);
 }
 
 struct Calculator {
@@ -121,6 +145,30 @@ struct Calculator {
         return std::nullopt;
     }
 
+    std::optional<FormulaRange> design_mass_range(FormulaRange floors, const Json* load_inputs) const {
+        const auto rounded_bound = [&](double value) {
+            try {
+                return round_computed(value, snapshot);
+            } catch (const std::overflow_error&) {
+                return std::copysign(std::numeric_limits<double>::infinity(), value);
+            }
+        };
+        const auto mass_range = [&](const char* name, const FormulaRanges& inputs) -> std::optional<FormulaRange> {
+            const auto result = bound_formula(rules.at("formulas").at(name), inputs);
+            if (!result) return std::nullopt;
+            return FormulaRange::finite(rounded_bound(result->lower), rounded_bound(result->upper));
+        };
+        const auto structure = mass_range("structureMass", {{"floorCount", floors},
+            {"floorMass", FormulaRange::point(rules.at("floor").at("mass").get<double>())}});
+        if (!structure) return std::nullopt;
+        const auto dry = mass_range("dryMass", {{"structureMass", *structure},
+            {"componentMass", FormulaRange::point(round_computed(number("componentMass"), snapshot))}});
+        if (!dry || !load_inputs) return dry;
+        auto inputs = point_ranges(*load_inputs);
+        inputs.at("dryMass") = *dry;
+        return mass_range("loadedMass", inputs);
+    }
+
     double floor_capacity() const {
         const auto& grid = rules.at("grid");
         return grid.at("w").get<double>() * grid.at("h").get<double>() *
@@ -166,10 +214,11 @@ struct Calculator {
         return false;
     }
 
-    bool mass_witness(const Json* load_inputs, bool vary_loads, const auto& resolves) const {
+    bool mass_witness(const Json* load_inputs, bool vary_loads,
+                      const auto& floors_may_resolve, const auto& resolves) const {
         if (vary_loads && load_inputs && load_witness(*load_inputs, resolves)) return true;
         const auto capacity = floor_capacity();
-        // Cover all floor counts on the stock grid and bound the work for large custom grids.
+        // Check the stock-sized range directly before searching larger custom grids.
         const auto limit = static_cast<std::size_t>(std::min(capacity, static_cast<double>(design_probe_limit)));
         const auto current_floors = number("floorCount");
         const auto current_components = number("componentMass");
@@ -177,8 +226,6 @@ struct Calculator {
             const auto mass = design_mass(floors, components, load_inputs);
             return mass && resolves(*mass, candidate_thrust, candidate_rate);
         };
-        // The regular probes keep work bounded for large custom grids, but the
-        // maximum valid floor count can still be the first resolving witness.
         if (capacity > static_cast<double>(limit) &&
             works(capacity, current_components, thrust, burn_rate)) return true;
         if (std::ranges::any_of(std::views::iota(std::size_t{1}, limit + 1), [&](std::size_t floors) {
@@ -186,7 +233,7 @@ struct Calculator {
         })) return true;
         const auto& catalog = rules.at("parts");
         const auto per_part = 1 + limit / std::max(std::size_t{1}, catalog.size());
-        return std::ranges::any_of(catalog, [&](const Json& part) {
+        if (std::ranges::any_of(catalog, [&](const Json& part) {
             const auto max_count = part_capacity(part);
             if (max_count < 1) return false;
             const auto footprint = part.at("w").get<double>() * part.at("h").get<double>();
@@ -208,7 +255,11 @@ struct Calculator {
                           thrust + part_thrust * copies, burn_rate + part_rate * copies)) return true;
             }
             return false;
-        });
+        })) return true;
+        return search_floor_counts({static_cast<double>(limit) + 1, previous_floor_count(capacity)},
+            floors_may_resolve, [&](double floors) {
+                return works(floors, current_components, thrust, burn_rate);
+            });
     }
 
     static std::string_view unavailable_input(std::string_view name) {
@@ -266,12 +317,16 @@ struct Calculator {
     bool formula_witness(std::string_view name, const Json& variables, const Json* load_inputs,
                          bool needs_design_input, bool needs_exhaust, const auto& evaluates) const {
         const auto input = unavailable_input(name);
-        const auto with_exhaust = [&](Json probe, double rate, double candidate_thrust) {
-            if (rate <= 0) return false;
+        const auto exhaust_at = [&](double rate, double candidate_thrust) -> std::optional<double> {
+            if (rate <= 0) return std::nullopt;
             const auto exhaust = evaluate_formula(snapshot, "exhaustVelocity",
                 {{"thrust", candidate_thrust}, {"burnRate", rate}});
-            if (!exhaust.ok()) return false;
-            probe["exhaustVelocity"] = *exhaust.value;
+            return exhaust.ok() ? exhaust.value : std::nullopt;
+        };
+        const auto with_exhaust = [&](Json probe, double rate, double candidate_thrust) {
+            const auto exhaust = exhaust_at(rate, candidate_thrust);
+            if (!exhaust) return false;
+            probe["exhaustVelocity"] = *exhaust;
             return evaluates(probe);
         };
         if (!needs_design_input) {
@@ -306,7 +361,21 @@ struct Calculator {
             });
         }
         if (input == "mass" && resolves(number("currentMass"), thrust, burn_rate)) return true;
-        return mass_witness(load_inputs, !delta_v, resolves);
+        const auto floors_may_resolve = [&](FormulaRange floors) {
+            auto probe = point_ranges(variables);
+            if (needs_exhaust) {
+                const auto exhaust = exhaust_at(burn_rate, thrust);
+                if (!exhaust) return false;
+                probe.insert_or_assign("exhaustVelocity", FormulaRange::point(*exhaust));
+            }
+            auto mass = design_mass_range(floors, load_inputs);
+            if (!mass || mass->upper <= 0) return false;
+            mass->lower = std::max(mass->lower, std::numeric_limits<double>::denorm_min());
+            probe.at(std::string(input)) = *mass;
+            if (delta_v) probe.at("startMass") = *mass;
+            return bound_formula(rules.at("formulas").at(std::string(name)), probe).has_value();
+        };
+        return mass_witness(load_inputs, !delta_v, floors_may_resolve, resolves);
     }
 
     static Json metric(const std::optional<double>& value) {
