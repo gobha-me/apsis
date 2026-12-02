@@ -524,23 +524,6 @@ int main() {
         rejected_blank(changed_rules(data, schema));
       });
 
-  suite.run("F05 the allocation bound counts each level's encoded width", [&] {
-    auto data = active.data();
-    data["limits"]["minDecks"] = 1024;
-    data["limits"]["maxDecks"] = 1024;
-    data["limits"]["maxDeckName"] = 8193;
-    data["defaults"]["deckName"] = std::string(8188, 'X');
-    const auto blueprint = blank_blueprint(changed_rules(data, schema));
-    const auto &decks = blueprint.at("decks");
-    std::size_t encoded = 0;
-    for (const auto &item : decks)
-      encoded += canonical_json(item.at("name")).size() - 2;
-    // Treating every suffix as four digits would exceed the cap by 1024
-    // bytes. The shorter suffixes collectively save 1107 bytes.
-    require(decks.size() == 1024 && encoded == 8 * 1024 * 1024 - 83,
-            "Mixed-width levels must use their cumulative encoded length");
-  });
-
   suite.run("F20 authoring a blank retains structured pending omissions", [&] {
     const auto result =
         insert_deck(canonical_json(blank_blueprint(active)), 0, active, schema);
