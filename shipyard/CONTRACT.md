@@ -700,10 +700,12 @@ document and 64 nested containers; callers can set `InputLimits`. These are
 library resource guards, not game limits or deployment sizing. Draft schemas
 describe shape; the loader then checks active catalogue references, grid
 coordinates, module IDs/nextId, rotations, interfaces, carry depth, and limits.
-Text limits count Unicode scalar values, consistent with JSON Schema length
-semantics; no Unicode normalization occurs. C0 and DEL controls are rejected
-in labels/notes. Integers accept mathematical integral JSON numbers, including
-1.0, within active bounds and the interoperable exact range.
+Blueprint names and ship/station defaults count extended grapheme clusters
+under the active name cap; deck names and migration notes count Unicode scalar
+values, consistent with JSON Schema length semantics. No Unicode normalization
+occurs. C0 and DEL controls are rejected in labels/notes. Integers accept
+mathematical integral JSON numbers, including 1.0, within active bounds and the
+interoperable exact range.
 
 All fifteen named formulas must exist. Numbers, per-formula variables, and
 operator arrays form the entire expression format. Operators: add/mul take
