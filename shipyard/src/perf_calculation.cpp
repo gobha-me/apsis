@@ -35,19 +35,44 @@ FormulaRanges point_ranges(const Json& variables) {
     return ranges;
 }
 
-double previous_floor_count(double count) {
+double previous_count(double count) {
     return std::min(count - 1, std::nextafter(count, 0.0));
 }
 
-bool search_floor_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
+bool search_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
     if (counts.lower > counts.upper || !may_resolve(counts)) return false;
     const auto middle = std::floor(std::midpoint(counts.lower, counts.upper));
     // Only the scalar evaluator can confirm that a particular design resolves.
     if (works(middle)) return true;
     // Beyond binary64's exact integer range, advance by one representable count.
     const auto next = std::max(middle + 1, std::nextafter(middle, std::numeric_limits<double>::infinity()));
-    return search_floor_counts({counts.lower, previous_floor_count(middle)}, may_resolve, works) ||
-        search_floor_counts({next, counts.upper}, may_resolve, works);
+    return search_counts({counts.lower, previous_count(middle)}, may_resolve, works) ||
+        search_counts({next, counts.upper}, may_resolve, works);
+}
+
+double repeated_sum(double increment, double copies) {
+    double total = 0;
+    while (copies > 0) {
+        const auto next = total + increment;
+        if (next == total || !std::isfinite(next)) return next;
+        const auto step = next - total;
+        int exponent = 0, next_exponent = 0;
+        std::frexp(total, &exponent);
+        std::frexp(next, &next_exponent);
+        total = next;
+        --copies;
+
+        // At fixed binary64 spacing, addition has a constant rounded step once
+        // two steps agree, including ties rounded to even. Stop before the spacing changes.
+        if (copies == 0 || exponent != next_exponent || (total + increment) - total != step) continue;
+        const auto last = exponent == std::numeric_limits<double>::max_exponent
+            ? std::numeric_limits<double>::max() : std::nextafter(std::ldexp(1.0, exponent), 0.0);
+        auto steps = std::min(copies, std::floor((last - total) / step));
+        if (std::fma(steps, step, total) > last) --steps;
+        total = std::fma(steps, step, total);
+        copies -= steps;
+    }
+    return total;
 }
 
 struct Calculator {
@@ -256,7 +281,7 @@ struct Calculator {
             }
             return false;
         })) return true;
-        return search_floor_counts({static_cast<double>(limit) + 1, previous_floor_count(capacity)},
+        return search_counts({static_cast<double>(limit) + 1, previous_count(capacity)},
             floors_may_resolve, [&](double floors) {
                 return works(floors, current_components, thrust, burn_rate);
             });
@@ -290,26 +315,25 @@ struct Calculator {
             (name == "deltaV" && variables.at("startMass") == 0 && uses_variable(operand, "startMass"));
     }
 
-    bool engine_witness(const auto& resolves) const {
-        const auto& catalog = rules.at("parts");
-        const auto engine = [](const Json& part) {
-            return part.value("system", std::string()) == "engine" && part.value("burnRate", 0.0) > 0;
-        };
-        const auto engine_types = static_cast<std::size_t>(std::ranges::count_if(catalog, engine));
-        if (engine_types == 0) return false;
-        const auto per_part = std::max(std::size_t{1}, design_probe_limit / engine_types);
-        for (const auto& part : catalog) {
-            if (!engine(part)) continue;
+    bool engine_witness(const auto& may_resolve, const auto& resolves) const {
+        for (const auto& part : rules.at("parts")) {
+            if (part.value("system", std::string()) != "engine") continue;
             const auto rate = part.value("burnRate", 0.0);
+            const auto capacity = part_capacity(part);
+            if (rate <= 0 || capacity < 1) continue;
             const auto power = part.value("thrustKN", 0.0);
-            const auto limit = static_cast<std::size_t>(std::clamp(part_capacity(part), 0.0, static_cast<double>(per_part)));
-            double total_rate = 0;
-            double total_thrust = 0;
-            for (std::size_t count = 0; count < limit; ++count) {
-                total_rate += rate;
-                total_thrust += power;
-                if (resolves(total_rate, total_thrust)) return true;
-            }
+            if (resolves(rate, power)) return true;
+            const auto counts_may_resolve = [&](FormulaRange counts) {
+                // Nonnegative catalog values make both sums monotonic in the copy count.
+                const auto rates = FormulaRange::finite(repeated_sum(rate, counts.lower),
+                                                        repeated_sum(rate, counts.upper));
+                const auto powers = FormulaRange::finite(repeated_sum(power, counts.lower),
+                                                         repeated_sum(power, counts.upper));
+                return rates && powers && may_resolve(*rates, *powers);
+            };
+            if (search_counts({2, capacity}, counts_may_resolve, [&](double copies) {
+                return resolves(repeated_sum(rate, copies), repeated_sum(power, copies));
+            })) return true;
         }
         return false;
     }
@@ -317,6 +341,9 @@ struct Calculator {
     bool formula_witness(std::string_view name, const Json& variables, const Json* load_inputs,
                          bool needs_design_input, bool needs_exhaust, const auto& evaluates) const {
         const auto input = unavailable_input(name);
+        const auto may_evaluate = [&](const FormulaRanges& probe) {
+            return bound_formula(rules.at("formulas").at(std::string(name)), probe).has_value();
+        };
         const auto exhaust_at = [&](double rate, double candidate_thrust) -> std::optional<double> {
             if (rate <= 0) return std::nullopt;
             const auto exhaust = evaluate_formula(snapshot, "exhaustVelocity",
@@ -329,13 +356,27 @@ struct Calculator {
             probe["exhaustVelocity"] = *exhaust;
             return evaluates(probe);
         };
+        const auto with_exhaust_bounds = [&](FormulaRanges probe, FormulaRange rates, FormulaRange powers) {
+            const auto exhaust = bound_formula(rules.at("formulas").at("exhaustVelocity"),
+                {{"burnRate", rates}, {"thrust", powers}});
+            if (!exhaust) return false;
+            probe.insert_or_assign("exhaustVelocity", *exhaust);
+            return may_evaluate(probe);
+        };
         if (!needs_design_input) {
-            return engine_witness([&](double rate, double candidate_thrust) {
+            return engine_witness([&](FormulaRange rates, FormulaRange powers) {
+                return with_exhaust_bounds(point_ranges(variables), rates, powers);
+            }, [&](double rate, double candidate_thrust) {
                 return with_exhaust(variables, rate, candidate_thrust);
             });
         }
         if (input == "burnRate") {
-            return engine_witness([&](double rate, double candidate_thrust) {
+            return engine_witness([&](FormulaRange rates, FormulaRange powers) {
+                auto probe = point_ranges(variables);
+                probe.insert_or_assign("burnRate", rates);
+                probe.insert_or_assign("thrust", powers);
+                return may_evaluate(probe);
+            }, [&](double rate, double candidate_thrust) {
                 auto probe = variables;
                 probe.at("burnRate") = rate;
                 if (probe.contains("thrust")) probe.at("thrust") = candidate_thrust;
@@ -356,7 +397,11 @@ struct Calculator {
         // A positive start mass constrains end mass to the physical interval.
         if (start > 0) {
             if (!needs_exhaust) return resolves(start, thrust, burn_rate) || resolves(start / 2, thrust, burn_rate);
-            return engine_witness([&](double rate, double candidate_thrust) {
+            return engine_witness([&](FormulaRange rates, FormulaRange powers) {
+                auto probe = point_ranges(variables);
+                probe.at("endMass") = {start / 2, start};
+                return with_exhaust_bounds(std::move(probe), rates, powers);
+            }, [&](double rate, double candidate_thrust) {
                 return resolves(start, candidate_thrust, rate) || resolves(start / 2, candidate_thrust, rate);
             });
         }
@@ -373,7 +418,7 @@ struct Calculator {
             mass->lower = std::max(mass->lower, std::numeric_limits<double>::denorm_min());
             probe.at(std::string(input)) = *mass;
             if (delta_v) probe.at("startMass") = *mass;
-            return bound_formula(rules.at("formulas").at(std::string(name)), probe).has_value();
+            return may_evaluate(probe);
         };
         return mass_witness(load_inputs, !delta_v, floors_may_resolve, resolves);
     }
