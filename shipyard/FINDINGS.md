@@ -342,6 +342,12 @@ requirements and F18's port checks; do not guess the missing convention.
 
 ## F22 — Loader boundary and open prototype differences (#49)
 
+The name-length decision from **Luna, under owner delegation 2026-11-23**,
+resolves this portion of F22: blueprint names and ship/station default names
+count extended grapheme clusters under the active name cap. Input UTF-8 bytes
+are preserved without normalization. Deck names and migration-note limits
+remain separate decisions.
+
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
 then recomputes direct costs, capacities, and masses. It discards imported
@@ -356,15 +362,10 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The following two prototype differences are **Open for Luna, not guessed**,
-with no value picked. Current behaviour is an **interim interpretation**, not
-a settled technical encoding contract:
+The remaining prototype differences are **Open for Luna, not guessed**, with
+no value picked. Current behaviour for those differences is an **interim
+interpretation**, not a settled technical encoding contract:
 
-- Name-length counting: blueprint names and ship/station default names count
-  extended grapheme clusters under the active name cap. Input UTF-8 bytes are
-  preserved without normalization. This decision is attributed to Luna under
-  the 2026-11-23 owner delegation. Deck names and migration-note limits remain
-  separate decisions.
 - Label trimming and fallback: the current loader preserves empty and
   whitespace-only labels without trimming or a fallback; the prototype's
   `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
