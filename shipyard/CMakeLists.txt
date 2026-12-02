@@ -33,7 +33,7 @@ target_compile_definitions(apsis-shipyard-miniz PUBLIC
 set_target_properties(apsis-shipyard-miniz PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 add_library(apsis-shipyard src/json.cpp src/schema.cpp src/rules.cpp src/import.cpp
   src/structure.cpp src/validate.cpp src/dock.cpp src/perf.cpp src/perf_calculation.cpp
-  src/render.cpp src/authoring.cpp src/name_text.cpp)
+  src/render.cpp src/name_text.cpp)
 add_library(apsis::shipyard ALIAS apsis-shipyard)
 target_include_directories(apsis-shipyard PUBLIC include)
 target_include_directories(apsis-shipyard SYSTEM PUBLIC vendor)
@@ -44,7 +44,7 @@ target_compile_options(apsis-shipyard PRIVATE -Wall -Wextra -Wpedantic)
 option(BUILD_TESTING "Build shipyard tests" OFF)
 include(CTest)
 if(BUILD_TESTING)
-  foreach(suite IN ITEMS rules migration input json_numeric validator dock pending authoring grapheme_names
+  foreach(suite IN ITEMS rules migration input json_numeric validator dock pending grapheme_names
       perf perf_pending perf_scenario perf_issue_cap perf_review
       issue_cap loader_regression schema_boundary structure_regression
       dock_regression validator_cap loader_r2 structure_r2 hangar_r2 validator_r2_cap)

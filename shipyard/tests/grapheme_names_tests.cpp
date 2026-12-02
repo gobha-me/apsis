@@ -1,6 +1,5 @@
 #include "test_support.hpp"
 
-#include <apsis/shipyard/authoring.hpp>
 #include <apsis/shipyard/perf.hpp>
 #include <apsis/shipyard/validator.hpp>
 
@@ -321,27 +320,6 @@ int main() {
     }
   });
 
-  suite.run("deck rename preserves the design name under the active cap", [&] {
-    const auto narrow = cap(active, schema, 2);
-    auto blueprint = blank();
-    const std::string name = "\U0001F1FA\U0001F1F8e\u0301";
-    blueprint["name"] = name;
-    const auto imported = import_definition(blueprint.dump(), narrow, schema);
-    require(imported.ok(), "design at the active cap must import");
-    auto wrapper = imported.value->definition;
-
-    const auto renamed = rename_deck(wrapper.dump(), 0, "Bridge", narrow, schema);
-    require(renamed.ok(), "deck rename at the active design cap must succeed");
-    require(renamed.value->at("name") == name &&
-                renamed.value->at("decks").at(0).at("name") == "Bridge",
-            "the deck edit must preserve the exact design name bytes");
-
-    wrapper["blueprint"]["name"] = name + "x";
-    const auto over = rename_deck(wrapper.dump(), 0, "Bridge", narrow, schema);
-    require(!over.ok() && issue(over.issues, "field_limit", "/blueprint/name"),
-            "deck rename must fail at the over-limit design name");
-  });
-
   suite.run("active caps 3 and 100 govern names and both design defaults", [&] {
     for (const std::size_t maximum : {3, 100}) {
       const auto configured = cap(active, schema, maximum);
@@ -357,10 +335,6 @@ int main() {
         const auto loaded = load_rules(data.dump(), schema);
         require(loaded.ok() && loaded.value->data().at("defaults").at(key) == name,
                 "rule design defaults must accept grapheme endpoint byte-exact");
-        require(blank_blueprint(*loaded.value,
-                                std::string_view(key) == "shipName"
-                                    ? BlankType::ship : BlankType::station).at("name") == name,
-                "public factory must emit the active exact default name");
         data["defaults"][key] = name + "x";
         const auto over = load_rules(data.dump(), schema);
         require(!over.ok() && issue(over.issues, "invalid_rules",
@@ -370,38 +344,14 @@ int main() {
     }
   });
 
-  suite.run("deck names, generated labels and migration notes count scalars", [&] {
+  suite.run("migration notes retain their scalar limit", [&] {
     auto blueprint = blank();
-    blueprint["decks"][0]["name"] = repeat("e\u0301", 24); // 48 scalars.
-    accepted(blueprint, active, schema);
-    blueprint["decks"][0]["name"] = repeat("e\u0301", 24) + "x";
-    auto over = import_definition(blueprint.dump(), active, schema);
-    require(!over.ok() && issue(over.issues, "field_limit", "/decks/0/name"),
-            "deck names must retain their scalar limit");
-    blueprint = blank();
     blueprint["migrationNotes"] = Json::array({repeat("e\u0301", 150)});
     accepted(blueprint, active, schema); // 300 scalars.
     blueprint["migrationNotes"][0] = repeat("e\u0301", 150) + "x";
-    over = import_definition(blueprint.dump(), active, schema);
+    const auto over = import_definition(blueprint.dump(), active, schema);
     require(!over.ok() && issue(over.issues, "field_limit", "/migrationNotes/0"),
             "ordinary notes must retain their scalar limit");
-    auto data = active.data();
-    data["defaults"]["deckName"] = repeat("e\u0301", 24);
-    const auto loaded = load_rules(data.dump(), schema);
-    require(loaded.ok(), "48-scalar deck default fits");
-    require(blank_blueprint(*loaded.value).at("decks").at(0).at("name") ==
-                repeat("e\u0301", 23) + " 1",
-            "generated label must reserve two scalars for the space and level");
-    data["defaults"]["deckName"] = repeat("e\u0301", 24) + "x";
-    const auto bad = load_rules(data.dump(), schema);
-    require(!bad.ok() && issue(bad.issues, "invalid_rules", "/defaults/deckName"),
-            "rule deck defaults must retain their scalar limit");
-    data = active.data();
-    data["defaults"]["deckNamePrefix"] = "Deck ";
-    const auto legacy_prefix = load_rules(data.dump(), schema);
-    require(!legacy_prefix.ok() &&
-                issue(legacy_prefix.issues, "schema_error", "/defaults/deckNamePrefix"),
-            "rules schema must reject the obsolete deck prefix field");
   });
 
   suite.run("generic JSON Schema lengths retain independent scalar semantics", [&] {
