@@ -496,6 +496,28 @@ F19 and F21 remain **Open for Luna, not guessed**. No hold, docking
 rotation, or same-deck distance convention is assigned here.
 
 
+## F25 — Headless preview presentation and reference-scene boundary (#53)
+
+Implementation evidence, not a new game rule or an answer to Luna. The preserved
+prototype preview manifest identifies an edited five-deck `Kestrel`, including
+two decks with zero floor plates in its stack preview. The canonical v3
+`Kestrel Tender` definition has three decks with different names and content.
+The preview is therefore not an approved image baseline for the canonical ship.
+
+The reference stack was visually inspected: it uses a shaded, textured
+orthographic scene and an exploded stack. The headless renderer deliberately
+uses integer top-down schematic panels and a vertical contact sheet, with active
+rule colors, rotated footprints, and facing. These are explicit presentation
+differences, not unexplained changes to ship geometry. A source-matched content
+or pixel comparison remains unavailable until the matching edited blueprint is
+identified; no missing decks, geometry, or prototype image expectations are
+invented. No preview PNG/ZIP or prototype HTML is imported as a golden.
+
+Every rendered panel retains its blueprint index and name. Physical deck levels
+and hold numbering (F16) remain open, along with the other F11–F17 decisions, F19,
+and F21. Unsupported holds remain pending through the existing validator.
+Performance evaluation, including resolved F20 stats, belongs to `perf`.
+
 ## Historical boundary notes preserved by the #63/#65 integration
 
 The following is the complete pre-review F22/F23 text from the performance

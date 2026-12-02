@@ -192,9 +192,9 @@ v3/v4 blueprint or definition inputs as import, normalizes with active rules,
 and runs the existing structural checks. Imported `derived`, `validation`, and
 embedded `rules` never supply calculation inputs. Optional `cargo`, `jumpFuel`,
 and `sublightFuel` overrides must be finite fractions in [0, 1]; omitted fields
-retain blueprint loads. Overrides affect only the requested design's current
-loads. Carried craft retain their own current loads; empty/half/full scenario
-fractions come from the active rules.
+retain blueprint loads. Overrides are applied to the normalized root before
+direct totals are calculated. Carried craft retain their own current loads.
+The empty, half, and full scenario fractions come from the active rules.
 
 Carried craft performance is evaluated recursively and exposed in
 `performance.carriedCraft`. Nested issues retain active severities and identify
@@ -235,17 +235,20 @@ operands, so an unavailable design stat cannot hide an invalid sibling.
 
 `blank_blueprint(rules)` creates a ship using active defaults and minimum deck
 count. `blank_blueprint(rules, BlankType::station)` creates a station explicitly.
+Both throw `std::length_error` before allocating decks if generation would
+exceed 4096 decks or 8 MiB of UTF-8 deck names in total. These operational
+bounds apply only to blank generation.
 Serialize either with `canonical_json` and pass it to `perf`; no prior editor
 state is inherited. F20 does not reject these sources or Wayfarer Anchorage;
 ordinary structural issues remain inspectable. Holds still return pending
 F11–F17 before guessed totals. F19/F21 docking conventions remain unchanged.
 
-The independent tests session should cover all four scenarios, load overrides,
-carried loads and child-specific formula failures, all five explicit drive prices,
-active severity changes, separate
-ready/jumpReady/range outcomes, every resolved n/a metric/dependency, and F10 rejection
-including a non-F20 sibling beside an F20 expression. Preserve the five v3
-goldens and compare only their rules-defined values; F24 records v4 differences.
+The five independent performance suites cover all four scenarios, load
+overrides, carried loads and child-specific formula failures, all five explicit
+drive prices, active severity changes, separate ready/jumpReady/range outcomes,
+resolved F20 metrics and dependencies, and F10 rejection for unrelated formula
+errors beside an unavailable stat. They compare the rules-defined values of the
+five preserved v3 goldens. F24 records v4 differences.
 
 Computed comparisons use finite IEEE-754 binary64 values and absolute
 `abs(a-b) <= numeric.epsilon` (currently 0.000001), without relative
@@ -272,6 +275,17 @@ canonical form. Later independent tests should lock down the settled contracts;
 the three F22 prototype differences remain open and answer none of F11–F17 or
 F19–F21.
 
+
+## Headless rendering (#53)
+
+The public `render` operation calls default production validation on the
+normalized model and retains its issues. It emits no artifacts for invalid,
+pending-feature, or over-limit input; successful rendering returns the standard
+result envelope plus owned binary artifacts without writing files.
+[RENDERING.md](RENDERING.md) specifies the fixed integer camera, rule-sourced
+geometry, bundled font, zero allowed pixel variance, hashes, safe deck filenames,
+fixed ZIP order/timestamps, and bounded operational options. Rendering assigns
+no performance value or unresolved game rule.
 
 ## Historical hangar wording before final Argus r2
 

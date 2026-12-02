@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include <apsis/shipyard/perf.hpp>
+#include <apsis/shipyard/validator.hpp>
 
 #include <set>
 
@@ -25,6 +26,50 @@ const Json &formula_error_at(const Json &report, std::string_view path,
   }
   throw std::runtime_error("Missing formula_error at " + std::string(path) +
                            ": " + report.at("issues").dump());
+}
+
+const Json &pending_at(const Json &report, std::string_view path) {
+  for (const auto &item : report.at("issues")) {
+    if (item.at("code") == "pending_F20" && item.at("path") == path) {
+      require(
+          item.at("severity") == "warning" &&
+              !item.at("message").get<std::string>().empty() &&
+              item.at("details").at("finding") == "F20" &&
+              !item.at("details").at("evaluations").empty(),
+          "An F20 omission needs a structured, nonblocking pending issue: " +
+              std::string(path));
+      return item;
+    }
+  }
+  throw std::runtime_error("Missing pending_F20 at " + std::string(path) +
+                           ": " + report.at("issues").dump());
+}
+
+void import_identities(const Json &report, bool zero_mass) {
+  // DESIGN names both the undefined logarithm and its zero endMass operand.
+  // These are pending cases, not permission to choose their eventual values.
+  const auto &pending = pending_at(report, "/blueprint");
+  require(pending.at("details").at("issue") == 51,
+          "The importer pending report must identify issue #51");
+  std::set<std::string> actual;
+  for (const auto &evaluation : pending.at("details").at("evaluations")) {
+    const auto identity = evaluation.at("formula").get<std::string>() + "/" +
+                          evaluation.at("operand").get<std::string>() + "/" +
+                          evaluation.value("scenario", std::string());
+    require(actual.insert(identity).second,
+            "The excluded evaluation must not be duplicated: " + identity);
+  }
+  std::set<std::string> expected{"burnSeconds/burnRate/full",
+                                 "burnSeconds/burnRate/current",
+                                 "exhaustVelocity/burnRate/"};
+  if (zero_mass) {
+    for (const auto *identity :
+         {"acceleration/mass/", "range/mass/", "deltaV/endMass/",
+          "deltaV/ln(0)/", "fuelToDryMassRatio/dryMass/"})
+      expected.insert(identity);
+  }
+  require(actual == expected,
+          "Pending identities must match every applicable DESIGN F20 case");
 }
 
 const Json &unavailable_at(const Json &report, std::string_view path) {
@@ -143,6 +188,37 @@ int main() {
   const auto active = rules(schema);
   Suite suite;
 
+  suite.run("holds stay pending at the exact source byte cap", [&] {
+    // Parsing expands both exponent spellings when the tree is serialized.
+    constexpr std::string_view source =
+        R"({"schema":"apsis-shipyard-v3","name":"Hold","budget":1e8,)"
+        R"("decks":[{"name":"D","floors":{},"modules":[]}],)"
+        R"("nextId":1e9,"holds":[]})";
+    const auto unrestricted = perf(source, active, schema);
+    const auto &issues = unrestricted.at("issues");
+    require(unrestricted.at("pass") == false &&
+                unrestricted.at("data").is_null() && issues.size() == 7,
+            "A valid hold request returns exactly the seven pending findings");
+    for (const auto number : {11, 12, 13, 14, 15, 16, 17}) {
+      const auto finding = "F" + std::to_string(number);
+      require(std::any_of(issues.begin(), issues.end(),
+                          [&](const Json &item) {
+                            return item.at("code") == "pending_" + finding &&
+                                   item.at("path") == "/holds" &&
+                                   item.at("severity") == "error";
+                          }),
+              "The hold request must report " + finding);
+    }
+    require(
+        perf(source, active, schema, {},
+             InputLimits{.maxBytes = source.size()}) == unrestricted,
+        "An exact byte cap must apply to the source and retain pending holds");
+    require(has_issue(perf(source, active, schema, {},
+                           InputLimits{.maxBytes = source.size() - 1}),
+                      "resource_limit"),
+            "A source one byte above the cap must still be rejected");
+  });
+
   suite.run(
       "public blank sources use active defaults and remain inspectable", [&] {
         for (const auto type : {BlankType::ship, BlankType::station}) {
@@ -160,7 +236,10 @@ int main() {
                                                           .at("minDecks")
                                                           .get<std::size_t>(),
                   "Blank authoring defaults must come from active rules");
-          const auto report = perf(canonical_json(blueprint), active, schema);
+          const auto source = canonical_json(blueprint);
+          const auto imported = import_definition(source, active, schema);
+          require(imported.ok(), "A public blank must import normally");
+          const auto report = perf(source, active, schema);
           check_f20(report, true);
           const auto &underpowered =
               report.at("data").at("performance").at("underpowered");
@@ -308,7 +387,10 @@ int main() {
         for (const auto type : {BlankType::ship, BlankType::station}) {
           auto blueprint = blank_blueprint(active, type);
           blueprint["decks"][0]["floors"]["0,0"] = true;
-          const auto report = perf(canonical_json(blueprint), active, schema);
+          const auto source = canonical_json(blueprint);
+          const auto imported = import_definition(source, active, schema);
+          require(imported.ok(), "The engine-less design must import normally");
+          const auto report = perf(source, active, schema);
           check_f20(report, false);
           const auto &performance = report.at("data").at("performance");
           require(performance.at("dryMass").get<double>() > 0 &&
@@ -322,6 +404,66 @@ int main() {
                   "Known weak acceleration makes only the ship underpowered");
         }
       });
+
+  suite.run("computed station metrics do not carry provisional F20", [&] {
+    const auto source =
+        read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json");
+    auto changed = active.data();
+    changed["formulas"]["burnSeconds"] = 1;
+    changed["formulas"]["exhaustVelocity"] = 2;
+    changed["formulas"]["deltaV"] = 3;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Constant sublight formulas must load as rules");
+
+    const auto imported = import_definition(source, *loaded.value, schema);
+    require(imported.ok(), "Wayfarer must import under the custom rules");
+    import_identities(Json{{"issues", imported.issues}}, false);
+    import_identities(validate(source, *loaded.value, schema), false);
+
+    const auto report = perf(source, *loaded.value, schema);
+    require(report.at("pass") == true, "Wayfarer must remain accepted");
+    const auto &sublight = report.at("data").at("performance").at("sublight");
+    require(
+        sublight.at("burnRate") == 0 && sublight.at("fullBurnSeconds") == 1 &&
+            sublight.at("currentBurnSeconds") == 1 &&
+            sublight.at("exhaustVelocity") == 2 && sublight.at("deltaV") == 3,
+        "Accepted constants produce all four engine-less outputs");
+    require(!has_issue(report, "pending_F20"),
+            "Perf has no F20 issue when all the outputs were evaluated");
+  });
+
+  for (const auto *operation : {"add", "mul"}) {
+    suite.run(
+        "F20 does not hide a nonfinite " + std::string(operation) + " prefix",
+        [&] {
+          auto changed = active.data();
+          changed["formulas"]["acceleration"] =
+              Json::array({operation, 1e308, 1e308,
+                           Json::array({"div", "thrust", "mass"})});
+          const auto loaded = load_rules(canonical_json(changed), schema);
+          require(loaded.ok(),
+                  "Finite operands must load as an active formula");
+          const auto source = canonical_json(blank_blueprint(*loaded.value));
+          require(import_definition(source, *loaded.value, schema).ok(),
+                  "The blank must import before the acceleration calculation");
+
+          const auto report = perf(source, *loaded.value, schema);
+          require(report.at("status") == "FAIL" && report.at("data").is_null(),
+                  "A known intermediate overflow must reject even beside F20");
+          const auto &issues = report.at("issues");
+          require(
+              std::any_of(
+                  issues.begin(), issues.end(),
+                  [](const Json &item) {
+                    return item.at("code") == "formula_error" &&
+                           item.at("severity") == "error" &&
+                           item.at("path") == "/formulas/acceleration" &&
+                           item.at("details").at("outputPath") ==
+                               "/performance/scenarios/current/acceleration";
+                  }),
+              "The failed intermediate must identify its formula and output");
+        });
+  }
 
   suite.run("data-zero deltaV logarithm uses n/a", [&] {
     auto changed = active.data();
@@ -828,6 +970,42 @@ int main() {
     const auto report = perf(blank_blueprint(*loaded.value).dump(), *loaded.value, schema);
     require(report.at("data").is_null() && has_issue(report, "formula_error"),
             "F20 never exempts an invalid direct-total formula");
+  });
+
+  suite.run("a blank with positive current mass rejects undefined deltaV", [&] {
+    constexpr double current_mass = 3.25;
+    auto changed = active.data();
+    changed["formulas"]["loadedMass"] = current_mass;
+    changed["formulas"]["deltaV"] = Json::array({"ln", 0});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The adjusted mass and deltaV formulas must load");
+    for (const auto *type : {"ship", "station"}) {
+      const auto source = canonical_json(blank(type));
+      const auto imported = import_definition(source, *loaded.value, schema);
+      require(imported.ok(), "Direct totals succeed for the empty blueprint");
+      const auto &totals = imported.value->definition.at("derived");
+      require(totals.at("dryMass") == 0 &&
+                  totals.at("currentMass") == current_mass,
+              "The case must have positive current mass and zero dry mass");
+
+      const auto report = perf(source, *loaded.value, schema);
+      require(report.at("status") == "FAIL" && report.at("pass") == false &&
+                  report.at("data").is_null(),
+              "F10 rejects ln(0) at positive current mass");
+      const auto &issues = report.at("issues");
+      const auto failure =
+          std::find_if(issues.begin(), issues.end(), [](const Json &item) {
+            return item.at("code") == "formula_error" &&
+                   item.at("path") == "/formulas/deltaV";
+          });
+      require(failure != issues.end(), "The error identifies the deltaV rule");
+      const auto &details = failure->at("details");
+      require(failure->at("severity") == "error" &&
+                  details.at("operator") == "ln" &&
+                  details.at("operand") == 0 &&
+                  details.at("outputPath") == "/performance/sublight/deltaV",
+              "The error identifies the failed deltaV calculation");
+    }
   });
 
   suite.run("valid constant zero formulas remain numeric on a zero-cell design", [&] {
