@@ -177,6 +177,10 @@ struct Calculator {
             const auto mass = design_mass(floors, components, load_inputs);
             return mass && resolves(*mass, candidate_thrust, candidate_rate);
         };
+        // The regular probes keep work bounded for large custom grids, but the
+        // maximum valid floor count can still be the first resolving witness.
+        if (capacity > static_cast<double>(limit) &&
+            works(capacity, current_components, thrust, burn_rate)) return true;
         if (std::ranges::any_of(std::views::iota(std::size_t{1}, limit + 1), [&](std::size_t floors) {
             return works(static_cast<double>(floors), current_components, thrust, burn_rate);
         })) return true;
