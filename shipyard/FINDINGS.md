@@ -356,14 +356,15 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The following three prototype differences are **Open for Luna, not guessed**,
+The following two prototype differences are **Open for Luna, not guessed**,
 with no value picked. Current behaviour is an **interim interpretation**, not
 a settled technical encoding contract:
 
-- Name-length counting: the current loader counts Unicode scalar values; the
-  prototype uses JavaScript UTF-16 length units (`index.html:3702`, `:3557`).
-  Thus 41–80 astral characters currently fit v4's 80-character limit but exceed
-  the prototype's limit. The counting choice remains open.
+- Name-length counting: blueprint names and ship/station default names count
+  extended grapheme clusters under the active name cap. Input UTF-8 bytes are
+  preserved without normalization. This decision is attributed to Luna under
+  the 2026-11-23 owner delegation. Deck names and migration-note limits remain
+  separate decisions.
 - Label trimming and fallback: the current loader preserves empty and
   whitespace-only labels without trimming or a fallback; the prototype's
   `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
