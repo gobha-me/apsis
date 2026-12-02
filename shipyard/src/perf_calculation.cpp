@@ -392,7 +392,12 @@ struct Calculator {
             probe.at(input) = mass;
             if (name == "acceleration") probe.at("thrust") = candidate_thrust;
             if (delta_v && start == 0) probe.at("startMass") = mass;
-            return needs_exhaust ? with_exhaust(std::move(probe), candidate_rate, candidate_thrust) : evaluates(probe);
+            if (!needs_exhaust) return evaluates(probe);
+            return engine_witness([&](FormulaRange rates, FormulaRange powers) {
+                return with_exhaust_bounds(point_ranges(probe), rates, powers);
+            }, [&](double rate, double candidate_engine_thrust) {
+                return with_exhaust(probe, rate, candidate_engine_thrust);
+            });
         };
         // A positive start mass constrains end mass to the physical interval.
         if (start > 0) {
@@ -408,16 +413,22 @@ struct Calculator {
         if (input == "mass" && resolves(number("currentMass"), thrust, burn_rate)) return true;
         const auto floors_may_resolve = [&](FormulaRange floors) {
             auto probe = point_ranges(variables);
-            if (needs_exhaust) {
-                const auto exhaust = exhaust_at(burn_rate, thrust);
-                if (!exhaust) return false;
-                probe.insert_or_assign("exhaustVelocity", FormulaRange::point(*exhaust));
-            }
             auto mass = design_mass_range(floors, load_inputs);
             if (!mass || mass->upper <= 0) return false;
             mass->lower = std::max(mass->lower, std::numeric_limits<double>::denorm_min());
             probe.at(std::string(input)) = *mass;
             if (delta_v) probe.at("startMass") = *mass;
+            if (needs_exhaust) {
+                return engine_witness([&](FormulaRange rates, FormulaRange powers) {
+                    return with_exhaust_bounds(probe, rates, powers);
+                }, [&](double rate, double candidate_engine_thrust) {
+                    const auto exhaust = exhaust_at(rate, candidate_engine_thrust);
+                    if (!exhaust) return false;
+                    auto candidate = probe;
+                    candidate.insert_or_assign("exhaustVelocity", FormulaRange::point(*exhaust));
+                    return may_evaluate(candidate);
+                });
+            }
             return may_evaluate(probe);
         };
         return mass_witness(load_inputs, !delta_v, floors_may_resolve, resolves);
