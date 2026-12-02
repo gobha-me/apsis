@@ -151,16 +151,17 @@ struct Calculator {
         const auto jump_mass = required("jumpFuelMass", {{"jumpFuelCharges", charges},
             {"jumpFuelMassPerCharge", policy.at("jumpFuelMassPerCharge")}}, path + "/jumpFuelMass");
         const auto sublight_mass = number("sublightFuel") * fractions.at("sublightFuel").get<double>();
-        const auto mass = round_computed(required("loadedMass", {{"dryMass", totals.at("dryMass")},
+        const auto& dry_mass = totals.at("dryMass");
+        const auto loaded_mass = round_computed(required("loadedMass", {{"dryMass", dry_mass},
             {"cargoMass", cargo_mass}, {"jumpFuelMass", jump_mass}, {"sublightFuelMass", sublight_mass},
             {"carriedLoadMass", carried_load}}, path + "/mass"), snapshot);
-        Json result = {{"mass", mass}, {"thrust", thrust}, {"cargoMass", cargo_mass},
+        Json result = {{"mass", loaded_mass}, {"thrust", thrust}, {"cargoMass", cargo_mass},
             {"jumpFuelMass", jump_mass}, {"sublightFuelMass", sublight_mass}, {"carriedLoadMass", carried_load},
             {"loads", fractions}, {"jumpCharges", charges}, {"endurance", endurance}, {"power", power()}};
-        const auto acceleration = formula("acceleration", {{"thrust", thrust}, {"mass", mass}}, path + "/acceleration", true);
+        const auto acceleration = formula("acceleration", {{"thrust", thrust}, {"mass", dry_mass}}, path + "/acceleration", true);
         if (acceleration) result["acceleration"] = *acceleration;
         const auto range = formula("range", {{"rating", totals.at("rating")}, {"massReference", policy.at("massReference")},
-            {"mass", mass}}, path + "/range", true);
+            {"mass", dry_mass}}, path + "/range", true);
         if (range) result["range"] = *range;
         result["jumpCount"] = required("jumpCount", {{"fuel", charges}, {"fuelPerJump", policy.at("jumpFuelPerJump")}}, path + "/jumpCount");
         return result;
