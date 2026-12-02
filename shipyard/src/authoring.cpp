@@ -169,7 +169,7 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
-    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes, false))
+    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes))
         throw std::length_error(issue->message);
     return blueprint;
 }
