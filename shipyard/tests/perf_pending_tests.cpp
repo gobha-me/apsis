@@ -28,50 +28,6 @@ const Json &formula_error_at(const Json &report, std::string_view path,
                            ": " + report.at("issues").dump());
 }
 
-const Json &pending_at(const Json &report, std::string_view path) {
-  for (const auto &item : report.at("issues")) {
-    if (item.at("code") == "pending_F20" && item.at("path") == path) {
-      require(
-          item.at("severity") == "warning" &&
-              !item.at("message").get<std::string>().empty() &&
-              item.at("details").at("finding") == "F20" &&
-              !item.at("details").at("evaluations").empty(),
-          "An F20 omission needs a structured, nonblocking pending issue: " +
-              std::string(path));
-      return item;
-    }
-  }
-  throw std::runtime_error("Missing pending_F20 at " + std::string(path) +
-                           ": " + report.at("issues").dump());
-}
-
-void import_identities(const Json &report, bool zero_mass) {
-  // DESIGN names both the undefined logarithm and its zero endMass operand.
-  // These are pending cases, not permission to choose their eventual values.
-  const auto &pending = pending_at(report, "/blueprint");
-  require(pending.at("details").at("issue") == 51,
-          "The importer pending report must identify issue #51");
-  std::set<std::string> actual;
-  for (const auto &evaluation : pending.at("details").at("evaluations")) {
-    const auto identity = evaluation.at("formula").get<std::string>() + "/" +
-                          evaluation.at("operand").get<std::string>() + "/" +
-                          evaluation.value("scenario", std::string());
-    require(actual.insert(identity).second,
-            "The excluded evaluation must not be duplicated: " + identity);
-  }
-  std::set<std::string> expected{"burnSeconds/burnRate/full",
-                                 "burnSeconds/burnRate/current",
-                                 "exhaustVelocity/burnRate/"};
-  if (zero_mass) {
-    for (const auto *identity :
-         {"acceleration/mass/", "range/mass/", "deltaV/endMass/",
-          "deltaV/ln(0)/", "fuelToDryMassRatio/dryMass/"})
-      expected.insert(identity);
-  }
-  require(actual == expected,
-          "Pending identities must match every applicable DESIGN F20 case");
-}
-
 const Json &unavailable_at(const Json &report, std::string_view path) {
   for (const auto &item : report.at("issues")) {
     if (item.at("code") == "stat_unavailable" && item.at("path") == path) {
@@ -405,7 +361,7 @@ int main() {
         }
       });
 
-  suite.run("computed station metrics do not carry provisional F20", [&] {
+  suite.run("computed station metrics have no F20 diagnostics", [&] {
     const auto source =
         read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json");
     auto changed = active.data();
@@ -417,8 +373,13 @@ int main() {
 
     const auto imported = import_definition(source, *loaded.value, schema);
     require(imported.ok(), "Wayfarer must import under the custom rules");
-    import_identities(Json{{"issues", imported.issues}}, false);
-    import_identities(validate(source, *loaded.value, schema), false);
+    const Json import_report = {{"issues", imported.issues}};
+    const auto validation = validate(source, *loaded.value, schema);
+    for (const auto *phase : {&import_report, &validation}) {
+      require(!has_issue(*phase, "pending_F20") &&
+                  !has_issue(*phase, "stat_unavailable"),
+              "Import and structural validation leave F20 to performance");
+    }
 
     const auto report = perf(source, *loaded.value, schema);
     require(report.at("pass") == true, "Wayfarer must remain accepted");
@@ -428,7 +389,8 @@ int main() {
             sublight.at("currentBurnSeconds") == 1 &&
             sublight.at("exhaustVelocity") == 2 && sublight.at("deltaV") == 3,
         "Accepted constants produce all four engine-less outputs");
-    require(!has_issue(report, "pending_F20"),
+    require(!has_issue(report, "pending_F20") &&
+                !has_issue(report, "stat_unavailable"),
             "Perf has no F20 issue when all the outputs were evaluated");
   });
 
@@ -617,6 +579,56 @@ int main() {
                   numerically_equal(performance.at("acceleration").get<double>(),
                                     design.acceleration, *loaded.value),
               "The design puts the mass inside the interval with a valid divisor");
+    });
+  }
+
+  constexpr int grid_side = 100;
+  constexpr int floor_capacity = grid_side * grid_side;
+  for (const int resolving_count : {5'000, floor_capacity, floor_capacity + 1}) {
+    suite.run("custom grid with acceleration defined at floor count " +
+                  std::to_string(resolving_count),
+              [&] {
+      auto changed = active.data();
+      changed["grid"] = {{"w", grid_side}, {"h", grid_side}};
+      changed["limits"]["maxDecks"] = 1;
+      auto &formulas = changed["formulas"];
+      // Only the floor count determines mass, so a fitted part or a load
+      // cannot supply a second witness. The divisor is 1 at exactly one count.
+      formulas["structureMass"] = "floorCount";
+      formulas["dryMass"] = "structureMass";
+      formulas["loadedMass"] = "dryMass";
+      const auto divisor = Json::array(
+          {"max", 0,
+           Json::array({"min", Json::array({"sub", "mass", resolving_count - 1}),
+                        Json::array({"sub", resolving_count + 1, "mass"})})});
+      formulas["acceleration"] = Json::array({"div", 1, divisor});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "The custom grid and mass formulas must load");
+
+      auto blueprint = blank_blueprint(*loaded.value);
+      const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+      if (resolving_count > floor_capacity) {
+        const auto &error = formula_error_at(
+            report, "/formulas/acceleration",
+            "/performance/scenarios/current/acceleration");
+        require(error.at("details").at("denominator") == 0 &&
+                    !has_issue(report, "stat_unavailable"),
+                "A witness outside the rules' grid capacity keeps the formula invalid");
+        return;
+      }
+
+      check_f20(report, true);
+      auto &floors = blueprint["decks"][0]["floors"];
+      for (int i = 0; i < resolving_count; ++i) {
+        floors[std::to_string(i % grid_side) + "," +
+               std::to_string(i / grid_side)] = true;
+      }
+      const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+      const auto &performance = control.at("data").at("performance");
+      require(performance.at("currentMass") == resolving_count &&
+                  performance.at("acceleration") == 1 &&
+                  !has_issue(control, "formula_error"),
+              "The populated blueprint reaches the sole computable floor count");
     });
   }
 
