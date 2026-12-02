@@ -3,22 +3,23 @@
 import copy
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
-
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SAMPLER = REPO_ROOT / "tools" / "rescue_debt_sampler.py"
+WIDE_REPORT = REPO_ROOT / "tools" / "aggwide.py"
 OVERRIDES = ("APSIS_SET", "APSIS_OFF", "APSIS_DRIVE", "APSIS_MSPACE", "APSIS_MMASS")
 
 
-def seed_record(index, years=40):
+def seed_record(index, years=40, *, seed=None):
     """A complete fixture sweep, following the documented metadata schedule."""
-    seed = 1000 + index
+    if seed is None:
+        seed = 1000 + index
     start = 20 + 60 * (index % 3)
     return {
         "schemaVersion": 1,
@@ -37,6 +38,7 @@ def seed_record(index, years=40):
                 "debtClear": [],
                 "debtOpen": -1,
                 "rescue": [],
+                "stuck": False,
                 "ledger": True,
                 "endState": 0,
                 "endDay": (start + years) * 360,
@@ -100,9 +102,27 @@ class RescueDebtCliTests(unittest.TestCase):
         )
         self.driver.chmod(0o755)
 
-    def invoke(self, *arguments, output=None, driver=None, extra_env=None):
+    def invoke(
+        self,
+        *arguments,
+        output=None,
+        driver=None,
+        extra_env=None,
+        cwd=None,
+        default_sample=False,
+    ):
         env = {key: value for key, value in os.environ.items() if key not in OVERRIDES}
         env.update(extra_env or {})
+        sample_options = []
+        if not default_sample:
+            sample_options = [
+                "--target-debts",
+                "3",
+                "--max-seeds",
+                "3",
+                "--years",
+                "40",
+            ]
         return subprocess.run(
             [
                 sys.executable,
@@ -111,19 +131,14 @@ class RescueDebtCliTests(unittest.TestCase):
                 str(driver or self.driver),
                 "--output",
                 str(output or self.output),
-                "--target-debts",
-                "3",
-                "--max-seeds",
-                "3",
-                "--years",
-                "40",
+                *sample_options,
                 "--seed-timeout",
                 "3",
                 *arguments,
             ],
             capture_output=True,
             text=True,
-            cwd=REPO_ROOT,
+            cwd=cwd or REPO_ROOT,
             env=env,
             timeout=10,
             check=False,
@@ -179,6 +194,46 @@ class RescueDebtCliTests(unittest.TestCase):
         self.assertEqual(result.stdout, (self.output / "report.md").read_text())
         self.assertIn("actual episodes: 5; overshoot: 2", result.stdout)
 
+    def test_default_target_counts_all_three_styles_through_the_crossing_seed(self):
+        prefix, crossing = seed_record(0), seed_record(1)
+        prefix["careers"][1]["debtClear"] = [360] * 11
+        prefix["careers"][4]["debtClear"] = [60] * 80
+        prefix["careers"][-1]["debtClear"] = [90] * 8
+        crossing["careers"][0]["debtOpen"] = 0
+        crossing["careers"][5]["debtClear"] = [720]
+        crossing["careers"][-1]["debtOpen"] = 1440
+        self.make_driver({0: {"record": prefix}, 1: {"record": crossing}})
+
+        result = self.invoke(default_sample=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [[40, 0], [40, 1]])
+        summary = self.read_summary()
+        self.assertEqual(summary["outcome"], "target_reached")
+        self.assertEqual(summary["targetDebts"], 100)
+        self.assertEqual(summary["horizonYears"], 40)
+        self.assertEqual(summary["actualDebts"], 102)
+        self.assertEqual(summary["overshoot"], 2)
+        self.assertEqual(summary["completedSeeds"], 2)
+        self.assertEqual(summary["nextSeedIndex"], 2)
+        pooled = {
+            row["style"]: row for row in summary["groups"] if row["tank"] == "all"
+        }
+        self.assertEqual(
+            {style: row["episodes"] for style, row in pooled.items()},
+            {"hauler": 12, "crisis": 81, "pathfinder": 9},
+        )
+        pathfinder = pooled["pathfinder"]
+        self.assertEqual(pathfinder["openAtObservationEnd"], 1)
+        self.assertEqual(
+            pathfinder["observedDurationsAndLowerBounds"],
+            {"count": 9, "p50Years": 0.25, "p90Years": 4},
+        )
+        self.assertEqual(
+            pathfinder["completedDurationsOnly"],
+            {"count": 8, "p50Years": 0.25, "p90Years": 0.25},
+        )
+
     def test_rescue_prices_do_not_reach_target_and_max_seeds_is_explicit(self):
         first, second = seed_record(0), seed_record(1)
         first["careers"][0].update(debtClear=[360], debtOpen=0, rescue=[9] * 50)
@@ -216,6 +271,105 @@ class RescueDebtCliTests(unittest.TestCase):
         self.assertIn("lower bounds at career observation end", result.stdout)
         self.assertIn("| Pathfinder | 6 | 1 | 1 | 0 | 1 | 0.00 | 0.00 |", result.stdout)
 
+    def test_zero_day_open_episode_changes_sampler_p90_at_exact_decile(self):
+        seed = seed_record(0)
+        seed["careers"][0]["debtClear"] = [years * 360 for years in range(8, 0, -1)]
+        seed["careers"][1]["debtOpen"] = 12 * 360
+        seed["careers"][2]["debtOpen"] = 0
+        self.make_driver({0: {"record": seed}})
+
+        result = self.invoke("--target-debts", "10", "--max-seeds", "1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = self.read_summary()
+        self.assertEqual(summary["actualDebts"], 10)
+        self.assertEqual(summary["overshoot"], 0)
+        pooled = next(
+            row
+            for row in summary["groups"]
+            if (row["style"], row["tank"]) == ("hauler", "all")
+        )
+        self.assertEqual(pooled["openAtObservationEnd"], 2)
+        self.assertEqual(
+            pooled["observedDurationsAndLowerBounds"],
+            {"count": 10, "p50Years": 4.5, "p90Years": 8},
+        )
+        self.assertEqual(
+            pooled["completedDurationsOnly"],
+            {"count": 8, "p50Years": 4.5, "p90Years": 8},
+        )
+
+        (self.root / "pilot_wide.json").write_text(
+            json.dumps({"pilotYears": 360, "careers": seed["careers"]}),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(WIDE_REPORT)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wide = json.loads((self.root / "agg_wide.json").read_text(encoding="utf-8"))
+        pooled_wide = wide["hauler/all"]
+        self.assertEqual(pooled_wide["debts"], 9)
+        self.assertEqual(pooled_wide["openAtEnd"], 1)
+        self.assertEqual(pooled_wide["med"], 5)
+        self.assertEqual(pooled_wide["p90"], 12)
+
+    def test_target_at_seed_cap_on_last_uint32_index(self):
+        last = 2**32 - 1
+        first = seed_record(last - 1, years=2, seed=last - 1)
+        second = seed_record(last, years=2, seed=last)
+        first["careers"][0]["debtClear"] = [360]
+        second["careers"][0]["debtOpen"] = 0
+        second["careers"][1]["debtOpen"] = 720
+        self.make_driver({last - 1: {"record": first}, last: {"record": second}})
+
+        result = self.invoke(
+            "--start-index",
+            str(last - 1),
+            "--max-seeds",
+            "2",
+            "--years",
+            "2",
+            cwd=self.root,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [[2, last - 1], [2, last]])
+        summary = self.read_summary()
+        self.assertEqual(summary["outcome"], "target_reached")
+        self.assertEqual(summary["targetDebts"], 3)
+        self.assertEqual(summary["actualDebts"], 3)
+        self.assertEqual(summary["overshoot"], 0)
+        self.assertEqual(summary["completedSeeds"], 2)
+        self.assertEqual(summary["nextSeedIndex"], 2**32)
+        self.assertEqual(summary["horizonYears"], 2)
+        self.assertEqual(
+            [
+                (entry["seedIndex"], entry["seed"], entry["start"], entry["tanks"])
+                for entry in summary["manifest"]
+            ],
+            [(last - 1, last - 1, 140, [3, 4, 6]), (last, last, 20, [3, 4, 6])],
+        )
+        pooled = next(
+            row
+            for row in summary["groups"]
+            if (row["style"], row["tank"]) == ("hauler", "all")
+        )
+        self.assertEqual(pooled["openAtObservationEnd"], 2)
+        self.assertEqual(
+            pooled["observedDurationsAndLowerBounds"],
+            {"count": 3, "p50Years": 1, "p90Years": 2},
+        )
+        self.assertEqual(
+            pooled["completedDurationsOnly"],
+            {"count": 1, "p50Years": 1, "p90Years": 1},
+        )
+
     def test_failures_preserve_only_the_completed_seed_prefix(self):
         first = seed_record(0)
         first["careers"][0]["debtClear"] = [360]
@@ -227,11 +381,19 @@ class RescueDebtCliTests(unittest.TestCase):
         for career in duplicate["careers"]:
             career["seed"] = first["seed"]
             career["debtClear"] = [360]
+        unexpected_style = seed_record(1)
+        unexpected_style["careers"][0]["debtClear"] = [360] * 10
+        unexpected_style["careers"][-1].update(style="careful", debtOpen=360)
         cases = (
             ({"mode": "fail"}, "CalledProcessError", "fixture adapter failed"),
             ({"mode": "raw", "text": "{not JSON"}, "JSONDecodeError", "Expecting"),
             ({"record": incomplete}, "ValueError", "exactly nine careers"),
             ({"record": duplicate}, "ValueError", "duplicate seed"),
+            (
+                {"record": unexpected_style},
+                "ValueError",
+                "unexpected career style/tank",
+            ),
         )
         for number, (case, error_type, diagnostic) in enumerate(cases):
             with self.subTest(case=case):
@@ -259,6 +421,33 @@ class RescueDebtCliTests(unittest.TestCase):
                     json.loads((output / "seed-0000000000.json").read_text()), first
                 )
                 self.assertIn("Outcome: error", (output / "report.md").read_text())
+
+    def test_nonadjacent_duplicate_seed_cannot_recount_a_completed_sweep(self):
+        first, middle = seed_record(3), seed_record(4)
+        first["careers"][0].update(debtClear=[360], debtOpen=0)
+        middle["careers"][0]["rescue"] = [10, 20, 30]
+        repeated = seed_record(5, seed=first["seed"])
+        repeated["careers"][0].update(debtClear=[360], debtOpen=0)
+        self.make_driver(
+            {3: {"record": first}, 4: {"record": middle}, 5: {"record": repeated}}
+        )
+
+        result = self.invoke("--start-index", "3", "--max-seeds", "4")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("duplicate seed", result.stderr)
+        self.assertEqual(self.calls(), [[40, 3], [40, 4], [40, 5]])
+        summary = self.read_summary()
+        self.assertEqual(summary["outcome"], "error")
+        self.assertEqual(summary["actualDebts"], 2)
+        self.assertEqual(summary["overshoot"], 0)
+        self.assertEqual(summary["completedSeeds"], 2)
+        self.assertEqual(summary["nextSeedIndex"], 5)
+        self.assertEqual([entry["seedIndex"] for entry in summary["manifest"]], [3, 4])
+        self.assertEqual(
+            sorted(path.name for path in self.output.glob("seed-*.json")),
+            ["seed-0000000003.json", "seed-0000000004.json"],
+        )
 
     def test_timeout_does_not_count_or_archive_partial_seed_output(self):
         first = seed_record(0)
