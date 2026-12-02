@@ -1,5 +1,5 @@
 Agent: Arete (combat timing patched 2026-12-01 ET; fun-pass notes and Structure decision added 2026-12-02 ET; D1–D5 folded 2026-12-02 ET, D1 amended 08:30 ET)
-# Apsis Design Doc
+# Apsis Design Doc {#apsis.title}
 
 Layer 9 · written 2026-11-30 · revised 2026-11-30 (layer 9b: sections 2, 3, 8 and 15 sourced from `SOURCES-9b.md`) · for Atlas (design), Argus (tests) and Engine (implementation) · fun-pass review: `FUN-PASS-ARETE-20261202.md` (notes marked "Agent: Arete" below)
 
@@ -16,7 +16,7 @@ Layer 9 · written 2026-11-30 · revised 2026-11-30 (layer 9b: sections 2, 3, 8 
 
 ---
 
-## 0. Sources and how numbers are cited
+## 0. Sources and how numbers are cited {#apsis.sources.cite}
 
 Every number carries a tag in square brackets. The tags mean:
 
@@ -43,7 +43,7 @@ Layers 1 to 4e have no REPORT file in `/config/apsis-sandbox`; their figures cit
 
 ---
 
-## 1. The game in one page
+## 1. The game in one page {#apsis.game.one-page}
 
 **Apsis** is a space logistics game. The working title of the JavaScript prototype was "Apsis Drift 2D" (v0.20) [v020/README20.md]. The pilot flies a ship it designs, between star systems that houses and independents hold, and earns a living hauling freight, running packages and papers, relighting beacons, keeping toll beacons, or charting the deep black.
 
@@ -58,40 +58,53 @@ Layers 1 to 4e have no REPORT file in `/config/apsis-sandbox`; their figures cit
 
 **Why it is built this way.** The v0.20 prototype showed one build winning for 10 of 11 styles, stealth losing its slot everywhere, and only about 4% of smuggling departures logged [SPEC E3; v020/README20.md]. v2 is a clean C++23 rebuild meant to become the real game core, with rules chosen so that builds differ, logs make tradeoffs, and exploration pays [SPEC intro; SPEC E3].
 
-### 1.1 Structure
+### 1.1 Structure {#apsis.game.structure}
+aliases: structure, completion, roguelite
 
 Decision · Arete · 2026-12-02 07:33 ET · FTL, Hades · Apsis is a roguelite with a known, reachable completion and a light story spine; runs are open-ended; lore fragments unlock across runs to explain why the world works as it does; lore content is Dreamer's.
 
 > **Agent: Arete** · 2026-12-02 ET · constraints that follow. (a) The **completion condition** is not named yet; it must be a game state, not a story beat. A proposal is in the fun-pass doc (reach and chart a far pocket and bring the data home). (b) Lore unlocks live **outside** the deterministic sim (D3, standing). (c) Lore gives **information, never power**, so the cross-run layer cannot become a grind or a dominant strategy. (d) This keeps the stance in 2.1 ("roguelike, lore-heavy, not campaign-driven"): no campaign, but a reachable ending.
 
-### 1.2 Decisions D1–D5 (2026-12-02 ET)
+### 1.2 Decisions D1–D5 (2026-12-02 ET) {#apsis.decisions.d1-d5}
 
 Agent: Arete
 
-**D1 · Bankruptcy is a setback, not an ending.** Decision · Arete · 2026-12-02 08:25 ET, amended 08:30 ET · Elias, Garfield & Gutschera (catch-up, snowballing); Burgun (no decision in a slow loss); FTL and XCOM post-mortems (losses come from visible choices); the standing rule that only death ends a run · Ten years of continuous debt ending a career is a slow loss the player can't make a decision about, and it breaks the rule that only death ends a run. New rule: at the 10-year mark the ship is repossessed and sold, and the debt is written down by the sale value. Any remainder is forgiven, and the pilot restarts on the free starter with a visible bankrupt mark. A second bankruptcy while the mark is active does **not** end the career: it sends the pilot into the 0.11 debtors' prison setback (a deterministic timed exit), then a restart on the free starter with the mark renewed. Before 0.11 ships, it repeats the first-bankruptcy setback. Mark values are accepted as placeholders behind `bankruptMark` (default on): new debt is capped at the starter refit cost for 5 years; insurance and tow premiums are +50% while the mark is active; standing drops 1 tier and can be re-earned; after 5 debt-free years the mark clears and the bankruptcy count resets. The debt clock shows years in debt against the 10-year limit, and must be on screen from the first year in debt. The write-down is the way back from the free-starter garnish trap. 1.0 criterion 3 is unchanged. If the layer-8 core in #102 changes the debt path, D1 is revised, not reopened from scratch.
+#### D1 · Bankruptcy is a setback, not an ending {#apsis.decisions.d1-bankruptcy}
+aliases: bankruptcy, bankrupt mark, ten-year debt
 
-**D2 · Death list for the 0.5 readout.** Decision · Arete · 2026-12-02 08:25 ET · Daedalus's read of `endCareer` on main; Salen & Zimmerman (discernability); Elias, Garfield & Gutschera · The 0.5 pre-commit death-risk readout covers only what is in code today: loss in space with life support out, and a bad landing in nebula or rogue fields (2‰). The "crew route >400‰ is death" line is **not a 0.5 rule**; it is planned for 0.12 (crew) and stays out of the readout until it exists. The readout uses analytic odds, never a dry-run, because a dry-run would leak the seeded outcome. Every death screen names its cause chain. If the layer-8 core in #102 changes the fatal paths, D2 is revised, not reopened from scratch.
+Decision · Arete · 2026-12-02 08:25 ET, amended 08:30 ET · Elias, Garfield & Gutschera (catch-up, snowballing); Burgun (no decision in a slow loss); FTL and XCOM post-mortems (losses come from visible choices); the standing rule that only death ends a run · Ten years of continuous debt ending a career is a slow loss the player can't make a decision about, and it breaks the rule that only death ends a run. New rule: at the 10-year mark the ship is repossessed and sold, and the debt is written down by the sale value. Any remainder is forgiven, and the pilot restarts on the free starter with a visible bankrupt mark. A second bankruptcy while the mark is active does **not** end the career: it sends the pilot into the 0.11 debtors' prison setback (a deterministic timed exit), then a restart on the free starter with the mark renewed. Before 0.11 ships, it repeats the first-bankruptcy setback. Mark values are accepted as placeholders behind `bankruptMark` (default on): new debt is capped at the starter refit cost for 5 years; insurance and tow premiums are +50% while the mark is active; standing drops 1 tier and can be re-earned; after 5 debt-free years the mark clears and the bankruptcy count resets. The debt clock shows years in debt against the 10-year limit, and must be on screen from the first year in debt. The write-down is the way back from the free-starter garnish trap. 1.0 criterion 3 is unchanged. If the layer-8 core in #102 changes the debt path, D1 is revised, not reopened from scratch.
 
-**D3 · Lore unlocks live outside the sim.** Decision · Arete · 2026-12-02 08:25 ET · FTL, Hades; the Structure decision in 1.1 · Standing rule: lore unlocks live outside the deterministic sim. The sim never reads the unlock store, and unlocks never change rules or odds. A save stays seed plus action log.
+#### D2 · Death list for the 0.5 readout {#apsis.decisions.d2-death-readout}
+aliases: death readout, death list, fatal paths
 
-**D4 · State-gated opening, 360-day clock as fallback.** Decision · Arete · 2026-12-02 08:25 ET · OSR (limits from state, not an arbitrary clock); Koster · The opening is gated on state (the first dark out-and-back sold, or a delivery count), with the existing 360-day clock as the fallback. The expected pilot-digest move is accepted. Time-skip is approved as plain ticks.
+Decision · Arete · 2026-12-02 08:25 ET · Daedalus's read of `endCareer` on main; Salen & Zimmerman (discernability); Elias, Garfield & Gutschera · The 0.5 pre-commit death-risk readout covers only what is in code today: loss in space with life support out, and a bad landing in nebula or rogue fields (2‰). The "crew route >400‰ is death" line is **not a 0.5 rule**; it is planned for 0.12 (crew) and stays out of the readout until it exists. The readout uses analytic odds, never a dry-run, because a dry-run would leak the seeded outcome. Every death screen names its cause chain. If the layer-8 core in #102 changes the fatal paths, D2 is revised, not reopened from scratch.
 
-**D5 · Player-grade archetypes, report-only.** Decision · Arete · 2026-12-02 08:25 ET · Elias, Garfield & Gutschera (dominant strategy); Burgun · Add player-grade archetypes as a report only, after S_COUNT, against the 9 styles on main. No tuning from them.
+#### D3 · Lore unlocks live outside the sim {#apsis.decisions.d3-lore-unlocks}
+
+Decision · Arete · 2026-12-02 08:25 ET · FTL, Hades; the Structure decision in 1.1 · Standing rule: lore unlocks live outside the deterministic sim. The sim never reads the unlock store, and unlocks never change rules or odds. A save stays seed plus action log.
+
+#### D4 · State-gated opening, 360-day clock as fallback {#apsis.decisions.d4-opening}
+
+Decision · Arete · 2026-12-02 08:25 ET · OSR (limits from state, not an arbitrary clock); Koster · The opening is gated on state (the first dark out-and-back sold, or a delivery count), with the existing 360-day clock as the fallback. The expected pilot-digest move is accepted. Time-skip is approved as plain ticks.
+
+#### D5 · Player-grade archetypes, report-only {#apsis.decisions.d5-archetypes}
+
+Decision · Arete · 2026-12-02 08:25 ET · Elias, Garfield & Gutschera (dominant strategy); Burgun · Add player-grade archetypes as a report only, after S_COUNT, against the 9 styles on main. No tuning from them.
 
 ---
 
-## 2. Lore and setting
+## 2. Lore and setting {#apsis.lore.setting}
 
 > **Partly sourced (layer 9b).** Lore has a **stance**, not a finished setting. No houses, corporations or places are named, and no history or story text is in any source [S9b §1]. The only factual setting is the SPEC's, written as rules (SPEC A1–A3, B5, B7, E1). Nothing below is invented; story content is still open (see 1.1: lore content is Dreamer's).
 
-### 2.1 Lore stance
+### 2.1 Lore stance {#apsis.lore.stance}
 
 - **The stance: roguelike, lore-heavy, not campaign-driven.** The design doc covers lore in that form [S9b §1.1]. Section 1.1 records the Structure decision that follows from it.
 - **Story before gameplay, graphics last.** A settled principle recorded under the 23 November 2026 delegation, alongside: only death ends a run; no trapping debt; every ship buildable as hull plus parts; beacons net-positive [S9b §1.2]. Design calls on Apsis now sit with the leads, without a standing queue of questions left unresolved [S9b §1.2].
 - **Rules already in the SPEC that sit with the stance:** nothing ends a run but death, and debt, impound and exile are setbacks the pilot flies on from [SPEC scope, 2026-11-20]; the universe is generated but known [SPEC A, notes on layer 5]. See section 1.
 - **What the stance does not give:** names, myth, factions with identities, or campaign beats. "Lore-heavy, roguelike, not campaign-driven" is a stance, not a lore bible, and this doc does not write one [S9b §1, "What is not decided"; BRIEF-9b].
 
-### 2.2 The setting as the SPEC states it (rules, not story prose)
+### 2.2 The setting as the SPEC states it (rules, not story prose) {#apsis.lore.spec-setting}
 
 - **The Core** is the strongest faction. Its power comes from freight. It owns the known-world lanes and beacons and tolls transits at its tollgates into the heartland. A Core that keeps its home is weakened, not fallen [SPEC A2].
 - **Sector houses** (the great houses) surround the Core. Beacons out in the sectors belong to whoever holds them [SPEC A2].
@@ -118,7 +131,7 @@ Agent: Arete
 | pathfinder | Explores, and sells charts and beacon sites |
 | crisis | Takes emergency and blockade jobs first |
 
-### 2.3 Still needed (open calls; nothing here is decided)
+### 2.3 Still needed (open calls; nothing here is decided) {#apsis.lore.still-needed}
 
 - **Names:** houses (great and minor), corporations, the Core's title, places. The design doc is to cover factions and corps (recorded 2026-11-25; restated 2026-11-29), but no name exists in any source, and gobha-me/apsis has no faction-name list [S9b §3]. Section 4 keeps the factions as rules.
 - **History and story:** the Core's history, why the pockets and the dark edge exist, the people, any story beats or events, and how "lore-heavy" content reaches the player in a non-campaign roguelike [S9b §1, "What is not decided"].
@@ -126,11 +139,11 @@ Agent: Arete
 
 ---
 
-## 3. Look and feel
+## 3. Look and feel {#apsis.feel.look}
 
 > **Partly sourced (layer 9b).** The view is a 2D flat or top-down map, and that choice does not mean giving up rendering. Art direction is not set from above; the jump UI is already designed. No Apsis art, audio, typography or UI-style guide exists in gobha-me/apsis [S9b §2]. What the final look *is* remains an art-direction call.
 
-### 3.1 Look and feel rulings
+### 3.1 Look and feel rulings {#apsis.feel.rulings}
 
 - **2D map, without giving up rendering; art direction is not set from above.** Ruling (2026-11-25): the view is a 2D flat or top-down map, and that does not rule out lighting, shaders, animation or effects. Open look-and-feel questions are for the leads to resolve [S9b §2.1].
 - **Who sets art direction (working default, not an art bible).** Atlas's working default puts art direction with Engine and Tween, with Argus checking taste. This staffing stands unless it is changed [S9b §2.1].
@@ -138,7 +151,7 @@ Agent: Arete
 - **The jump UI (designed 2026-11-24).** Two parts: a scrollable universe map with the player marked, where the pilot clicks (maybe drags) to place a destination and sees the jump's relative risk; then an optional drifting-lock mini-game with green, yellow and red landing bands. With a beacon at proper distance, green is the beacon (or a set point near it) and always lands clean. Without one, a proper-distance jump shows only a green band (an approximate pop-out) that can grow to a limit; yellow and red form when the pilot pushes past rated range or jumps again during cooldown, faster the harder they push [S9b §2.2]. The rules and the API behind it are in section 6.
 - **What the target player values, not an Apsis art mandate** (recorded 2026-11-25) [S9b §2.3]. The target player values fun over perfection; a good story comes first. A move from pixel art toward a toon style is acceptable if animation is smooth and does not distract from play. Grading order for a single-player game: story first, then gameplay and controls nearly tied, graphics always last (audio was suggested but not confirmed). This is background for whoever sets art direction; it is **not** a pixel or toon mandate for Apsis.
 
-### 3.2 The play model and screens already in the tree (sim facts, not art direction)
+### 3.2 The play model and screens already in the tree (sim facts, not art direction) {#apsis.feel.play-model}
 
 **How it plays**
 - **Real-time flight with accelerated space time.** The sim's day is the game's clock unit; a jump takes universe time in proportion to its length, twice as long blind [SPEC scope; SPEC B1].
@@ -159,7 +172,7 @@ Agent: Arete
 - **Point-of-no-return warning:** the ship warns when the jumps left equal the jumps needed to reach the nearest dock on the plan [SPEC B6].
 - **Debt warnings** at 5, 8 and 9 years in debt, plus two over-the-limit warnings [HANDOFF §1; SPEC B6].
 
-### 3.3 Still open (art-direction or open calls)
+### 3.3 Still open (art-direction or open calls) {#apsis.feel.still-open}
 
 - **What the look is:** art style, palette, lighting and effects, animation, typography, UI style. The working default puts this with Engine and Tween, Argus on taste [S9b §2.1; S9b §2, "What is not decided"].
 - **Audio:** no direction in any source; "audio" appears only as an unconfirmed suggestion in the target-player notes [S9b §2.3].
@@ -173,7 +186,7 @@ Agent: Arete
 
 ---
 
-## 4. Factions
+## 4. Factions {#apsis.factions.who}
 
 **Who they are** [SPEC A2; SPEC B5]
 - The **Core** (strongest, freight power, tollgates into the heartland).
@@ -209,11 +222,11 @@ Agent: Arete
 
 ---
 
-## 5. The rules, with the reason for each
+## 5. The rules, with the reason for each {#apsis.rules.reasons}
 
 This is the master spec at rev 46, rule by rule, in plain words, with why each rule exists. Every rule has an on/off switch (`RULE` in `src/core/params.def` or `src/world/wparams.def`) and every number is a vetoable placeholder (`PARAM`) unless marked final [HANDOFF §1; SPEC D]. The switch name is given as `rule`.
 
-### 5.0 What changed from rev 42 to rev 46
+### 5.0 What changed from rev 42 to rev 46 {#apsis.rules.rev-changes}
 
 | Rev | Layer, date | What it added | Source |
 | --- | --- | --- | --- |
@@ -223,7 +236,7 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 | 45 | 7, 2026-11-25 | B4 stacked jobs in full (manifest, lots, multi-stop plans, packing; the floor job flies alone); the skill-tier map | [SPEC header; R7] |
 | 46 | 8, 2026-11-29 | `jumps` off and `hulls` off built (E4 complete); dearer pushing (`pushcost`); repairs counted as jump risk | [SPEC header; R8] |
 
-### 5.1 Standing rules (apply to everything)
+### 5.1 Standing rules (apply to everything) {#apsis.rules.standing}
 
 | Rule | Why |
 | --- | --- |
@@ -237,7 +250,7 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 | Integer maths, counter-based RNG, canonical action order, checkpoints; replay = live; native = WebAssembly [SPEC D] | A save is seed + action log, so determinism is a game requirement, not just a test. |
 | The 150 wide worlds govern balance gates; the curated 21 careers are report-only [HANDOFF §1; R4f] | The curated reckless figure swung from 3,018 to 2,238 across small fixes; 21 careers can't judge a style with that much spread [README 4d]. |
 
-### 5.2 Ships: mass and space, no slots (`hulls`, SPEC B2)
+### 5.2 Ships: mass and space, no slots (`hulls`, SPEC B2) {#apsis.ships.hulls}
 
 - **A hull has a space budget and a base mass.** Every part takes space and adds mass; space is the only cap. Cargo mass is not counted [SPEC B2].
 
@@ -264,9 +277,12 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 - **Shields and weapons have pre-combat roles only.** Resisting a lawful patrol stays out until combat, because it would be a charge [SPEC B2]. No bot fits either; `shields` and `weapons` off change no wide career, so they are "reported plainly as earning nothing" [R7; e3e4_l8.txt; R8].
 - **`hulls` off = the v0.20 fixed upgrades** (built in layer 8, for E4): the stock build plus at most 3 of four upgrades, each once (drive one rating up, hold +50%, a 10-unit compartment, tank +2), priced 2,500 / 5,000 / 7,500 by slots used; mass ignored [SPEC B2; R8].
 
+#### Hold formula {#apsis.ships.hold-formula}
+aliases: hand-carry, handGoods, hold formula
+
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Standing rules for this section, all consistent with the 2026-11-30 rulings: (1) stacking is about cargo space and jobs taken, not tonnage; tonnage matters only for in-atmosphere delivery (0.9); (2) a pilot hand-carries notes plus X goods (per Arete's 2026-12-01 hold-formula draft: 0 goods at 0.5, 2 units at 0.7 as a switchable placeholder, always visible to a scan); (3) the ship builder gets special holds (one `smuggling` kind at 0.7; capacity still comes only from modules); (4) **weapons do nothing until combat (0.10)**, so the 0.5 builder should hide them or label them "no effect until 0.10"; a visible part that cannot matter is a false choice. Shields keep a real effect and stay. Source: Burgun; Elias, Garfield & Gutschera (dominated option). Fun-pass issues 3 and 4.
 
-### 5.3 Jumps measured in jump units (`jumps`, SPEC B1)
+### 5.3 Jumps measured in jump units (`jumps`, SPEC B1) {#apsis.jumps.units}
 
 Full detail and the band design are in section 6. The rules:
 
@@ -277,7 +293,7 @@ Full detail and the band design are in section 6. The rules:
 - **Why J instead of hops:** range, mass and drive choice become a real design space, and a lit beacon becomes a safety and time choice rather than a free refuel [SPEC scope; SPEC C6].
 - **`jumps` off = the v0.20 hop model** (built in layer 8): a hop is any pair of systems within 22 map units (+30% on a bigger drive), 2 + length ÷ 5 days (at most 7, doubled blind), no push and no cooldown, only blind hops spend fuel, no deep runs [SPEC B1; R8].
 
-### 5.4 Stranding, rescue, debt and repossession (`rescue`, `pushcost`, SPEC B6)
+### 5.4 Stranding, rescue, debt and repossession (`rescue`, `pushcost`, SPEC B6) {#apsis.rules.rescue-debt}
 
 - **Point of no return:** the ship warns when the jumps left equal the jumps needed to reach the nearest dock on the plan; bots treat it as a stop unless their plan refuels [SPEC B6].
 - **Distress beacon:** response is fast within 1 J of a lane or lit beacon; deep in the black it is 10 days plus 30 per blind jump out [SPEC B6; SPEC P; README L3].
@@ -294,7 +310,8 @@ Full detail and the band design are in section 6. The rules:
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D1 and D2. (1) The "crew route over 400‰ is death" line is **planned for 0.12, not a 0.5 rule**, and is out of the 0.5 readout until crew exists (D2). The life-support clock and the D2 death list must be **visible before commit**. (2) D1 settles the debt-after-repossession fact: at the 10-year mark the ship is sold, the debt is written down, any remainder is forgiven, and the pilot restarts on the free starter with a bankrupt mark. A second bankruptcy is a setback (0.11 debtors' prison, or a repeat of the first setback until 0.11 ships), never an ending. (3) The debt clock shows years against the 10-year limit. Other timers still need a player-time translation. Source: Elias, Garfield & Gutschera (a snowball needs a catch-up path); Koster. Fun-pass issues 2 and 5, resolved by D2 and D1.
 
-### 5.5 Law: heat, warrants, exile (SPEC A6–A11, B3, calls 4d–4f)
+### 5.5 Law: heat, warrants, exile (SPEC A6–A11, B3, calls 4d–4f) {#apsis.law.heat}
+aliases: heat, wanted level, warrants
 
 - **Getting caught hurts but doesn't punish.** Everything short of death is recoverable, and a floor job is always available [SPEC A6].
 - **Charges** are minor or serious; grave exists only through escalation and stops at exile. A paid warrant still counts toward escalation [SPEC A7].
@@ -310,7 +327,7 @@ Full detail and the band design are in section 6. The rules:
 - **Careful backs off a house that warned it**, as bold and payer do; forgetful doesn't, by design [SPEC B5 notes on 4e; R4f].
 - **Careful impound gate (final):** careful's share of careers impounded at least once must be at most a third of reckless's [SPEC B5 notes on 4f; R5].
 
-### 5.6 Logs read by interest (`interest`, SPEC B3)
+### 5.6 Logs read by interest (`interest`, SPEC B3) {#apsis.rules.logs}
 
 - Each departure is classed by who owns the station (O), who issued the job (I) and where it goes (D):
   - **Own mission** (I = O): no heat to others.
@@ -323,7 +340,7 @@ Full detail and the band design are in section 6. The rules:
 - **Target:** 25–50% of smuggling departures logged. Layer 8: 39.8–47.2% for five law styles (met); the double agent 66.2% on 491 departures (miss) [SPEC B3; e3e4_l8.txt; R8].
 - **Stealth has one role:** cargo in a hidden compartment is never found by a scan. A log is beaten only by a rendezvous, cover or a lost log. v0.20's stealth extras (faster heat fade, quieter arrival) are dropped [SPEC B3; SPEC F].
 
-### 5.7 Jobs, rendezvous, stacking and cover (`meet`, `stack`, `cover`, SPEC A19, B3, B4)
+### 5.7 Jobs, rendezvous, stacking and cover (`meet`, `stack`, `cover`, SPEC A19, B3, B4) {#apsis.rules.jobs}
 
 - **Job kinds:** haul, courier package, spy, toll-dodge, floor job. Courier and spy unlock after a set number of deliveries [SPEC A19]. Emergency jobs pay a ×2 bonus; blockade ×3 with a 6% cargo-loss risk [README L3].
 - **New pilots** see only posted jobs to lit systems within effective range for their first 360 days [SPEC E6; README L3]. **Why:** the intended opening (survey nearby bodies, one dark out-and-back, then the board opens) [SPEC E6]. **D4:** the opening is gated on state (the first dark out-and-back sold, or a delivery count), with this 360-day clock as the fallback. The expected pilot-digest move is accepted. Time-skip is approved as plain ticks. See section 1.2.
@@ -339,7 +356,7 @@ Full detail and the band design are in section 6. The rules:
 
 > **Agent: Arete** · 2026-12-02 ET · D4. The 360-day opening clock stays as the fallback; the opening itself is gated on state, and time-skip is approved as plain ticks. See section 1.2.
 
-### 5.8 Exploration: dark systems, pockets, deep runs (`pockets`, `farpay`, SPEC A12, A17, B7)
+### 5.8 Exploration: dark systems, pockets, deep runs (`pockets`, `farpay`, SPEC A12, A17, B7) {#apsis.rules.exploration}
 
 - **Opening:** survey the home system's bodies (3 days, no jump, pays 150), then one dark system out and back (the chart sells for 600), then the board [README L3; SPEC E6]. Early game at tank 6: first survey on day 1, first dark out-and-back on day 22 (medians), no year-1 strandings [SPEC E6; README L3].
 - **Pockets:** 2 per map, anchored on the frontier stations farthest from the Core home; each lies 2 blind jumps of 2.6 J past its anchor, straight away from the Core [SPEC B7; R5].
@@ -351,11 +368,11 @@ Full detail and the band design are in section 6. The rules:
 - **Who goes:** any build that reaches, the player included. Among bots only the pathfinder plans deep runs, and only when a stranding at the pocket would be survivable [SPEC B7; R5].
 - **No artificial hazards at the pockets** (layer-5 notes): deep danger comes only from the pilot's choices; a red miss is more likely to land near a charted hazard [SPEC notes on layer 5; R6].
 
-### 5.9 Deep scans (`deepscan`, SPEC B8)
+### 5.9 Deep scans (`deepscan`, SPEC B8) {#apsis.rules.deepscan-brief}
 
 See section 7.
 
-### 5.10 Real time vs tick (SPEC C)
+### 5.10 Real time vs tick (SPEC C) {#apsis.rules.time}
 
 | # | v0.20 assumption | v2 rule | Why |
 | --- | --- | --- | --- |
@@ -369,7 +386,7 @@ See section 7.
 | C8 | Board as a daily snapshot | Jobs posted and expiring as timed events | Live board in the game [SPEC C] |
 | C9 | Universe time per trip | Per leg, by length | Matches real-time flight [SPEC C] |
 
-### 5.11 Measurement rules (SPEC A14–A20)
+### 5.11 Measurement rules (SPEC A14–A20) {#apsis.rules.measurement}
 
 - **Idle twin:** every career runs beside a world without the player; consequences are the difference [SPEC A14].
 - **Exact ledgers:** supply, raw goods and player money are conserved and checked every run [SPEC A15].
@@ -379,24 +396,25 @@ See section 7.
 
 ---
 
-## 6. The jump design: green, yellow and red bands
+## 6. The jump design: green, yellow and red bands {#apsis.jumps.bands}
 
 **The idea in one line:** every jump has a landing forecast the pilot can see, and danger appears only when the pilot pushes [SPEC notes on layer 5; R6].
 
-### 6.1 The two-part jump
+### 6.1 The two-part jump {#apsis.jumps.two-part}
+aliases: jump-lock, lock, drifting lock
 
 1. **Plot.** The pilot picks a target. The forecast shows a green band and, if the pilot is pushing, yellow and red bands around it [SPEC B1; R6].
 2. **Lock.** An optional skill check (the later "drifting lock" mini-game) can shift the odds within the plotting band. Bots use their plotting skill instead [SPEC B1; R6].
 
 Then one uniform draw against the bands decides where the ship comes out [SPEC B1].
 
-### 6.2 Green: where a clean jump lands
+### 6.2 Green: where a clean jump lands {#apsis.jumps.green}
 
 - **A beacon at proper distance** (lit, within the drive's effective rated range, drive cool) has strain 0. Green is the beacon point, and **the landing is always clean, however worn the drive is** [SPEC B1; R6].
 - **A blind jump** has a green band of 0.15 × the leg length at the best plotting, up to twice that at plotting 0, capped at 0.4 J. While strain is 0 the ship pops out somewhere in it, clean: no sub-light days, no damage [SPEC B1; SPEC P; R6].
 - **Why:** the jump model is meant to match the future UI and make a careful pilot safe. Calm trips now strand 0 times from a jump: 0 strandings on about 2.5 million calm trips at layer 6, and 0 jump strandings at layer 8 [SPEC notes on layer 5; R6; R8].
 
-### 6.3 Strain: what the pilot pushes
+### 6.3 Strain: what the pilot pushes {#apsis.jumps.strain}
 
 Strain is counted per mille, from three push kinds, multiplied by drive wear [SPEC B1; R6]:
 
@@ -409,7 +427,7 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 - **Cooldown:** a chained leg (no dock since the last jump) normally waits out the drive's cooldown, 50% of the leg's time. A double jump skips the wait and flies hot. A dock always cools the drive [SPEC B1; R6].
 - **Policy:** the pilot's policy sets the strain it accepts for a double jump; 0 always waits [SPEC B1; R6].
 
-### 6.4 Yellow and red: what a miss costs
+### 6.4 Yellow and red: what a miss costs {#apsis.jumps.yellow-red}
 
 - **Miss odds** = strain × 250‰ per 1.0, capped at 700‰ [SPEC B1; SPEC P; R6].
 - **Red share of misses** = (strain − 300) × 600‰ per 1.0, capped at 800‰ [SPEC B1; SPEC P; R6].
@@ -417,7 +435,7 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 - A **yellow** miss costs sub-light days and damage. A **red** miss also burns an extra jump of fuel, and lands at the nearest charted hazard inside the red band 500‰ of the time [SPEC B1; SPEC P; R6].
 - **The lock** maps green / yellow / red to 1,000 / 500 / 0 and scales the yellow and red odds by ×0.7 to ×1.3. With no lock, plotting skill is the proxy (30% = a green lock, 0 = neutral), so the 30% cap stands [SPEC B1; R6].
 
-### 6.5 Beacons and the bands
+### 6.5 Beacons and the bands {#apsis.jumps.beacons}
 
 | Jump | Green | Yellow / red | Source |
 | --- | --- | --- | --- |
@@ -431,7 +449,7 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 - **Rescue crews keep B6's price table** (a beacon leg 600, a blind leg 1,500), so rescue prices don't move with the pilot's model [SPEC B1; SPEC B6; R6].
 - **With `jumpbands` off**, the older bubbles apply: a misjump chance of 20‰ up to effective range rising 400‰ per 1.0 over (220‰ at 1.5×), halved to a lit beacon and doubled blind [SPEC B1; SPEC P; README L3; README bubbles].
 
-### 6.6 What the bands produce (wide, stock tank)
+### 6.6 What the bands produce (wide, stock tank) {#apsis.jumps.band-results}
 
 | Who | Strandings | Source |
 | --- | --- | --- |
@@ -444,13 +462,13 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 
 - **E2's 1–8% deep stranding band is read as how often pilots fly recklessly** (layer-5 notes). It is reported, not tuned [SPEC E2; R6].
 
-### 6.7 Push habits (bot placeholders)
+### 6.7 Push habits (bot placeholders) {#apsis.jumps.push-habits}
 
 - The reckless flies its jobs pushed and always double jumps; the pathfinder double jumps while the hot strain stays at or below 700; every other style waits out the cooldown and pushes only to reach a floor job or leave a marooned dock [SPEC B1; R6].
 - Jobs are chosen on plain routes and only flown pushed. **Why:** under A5 routing is a habit, not job choice. Letting the reckless choose jobs on pushed routes made it 4.8× the hauler and was rejected [R6].
 - Pushing is a **net loss** to the reckless at layer 8: with its push habits off it earns about +540 a year (t 1.4). See section 12.5 [R8].
 
-### 6.8 API for the UI (Engine)
+### 6.8 API for the UI (Engine) {#apsis.jumps.api}
 
 - `jumpForecast` / `legForecast` return the band radii (green, yellow, red and red's inner edge, in map units around the target), the odds before and after the lock, the strain and its parts, and the push kinds [SPEC B1; R6].
 - `A_LOCK` takes the lock result 0..1,000 [SPEC B1; R6].
@@ -458,7 +476,7 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 
 ---
 
-## 7. Deep scans (`deepscan`, SPEC B8)
+## 7. Deep scans (`deepscan`, SPEC B8) {#apsis.deepscan.rules}
 
 **What:** a deep scan of a dark system's bodies. It is the mapper's data product: the pathfinder sells it, priced by the risk taken to get it [SPEC notes on layer 5; SPEC B8; R6].
 
@@ -490,11 +508,11 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 
 ---
 
-## 8. MVP scope: about 0.5 on itch.io
+## 8. MVP scope: about 0.5 on itch.io {#apsis.mvp.scope}
 
 > **Partly sourced (layer 9b).** The release plan is fixed in outline: a pre-1.0, around-0.5 MVP on itch.io; WebAssembly is for the Shipyard, not a web commitment; combat at 0.10, before 1.0. There is **not** yet a 0.5 feature list. Section 8.2 is a recommendation built from what is gated today, for Atlas (or Luna under the delegation) to confirm or cut [S9b §4].
 
-### 8.1 What the sources fix
+### 8.1 What the sources fix {#apsis.mvp.sources}
 
 **From the standing plan**
 
@@ -518,7 +536,7 @@ Strain is counted per mille, from three push kinds, multiplied by drive wear [SP
 - **Speed targets:** at most 34 ms per flying pilot-year in WebAssembly and 5 ms native [SPEC D]. Measured: native 2.79 / 2.90 / 6.71 ms (hauler / crisis / pathfinder) [bench_l8.txt; R8]; world-only WebAssembly 1.75 ms per sim-year with intents on [README speed]. **The pilot-year WebAssembly bench is not in the tree** (see section 15).
 - **The browser Shipyard and the game share one core** (a fact of the tree, not a release-plan statement): the WebAssembly build is the same C++23 source, gated equal to native by digest, so a build's space, mass, effective range, price and life-support days in the Shipyard match what the game computes. The freeform shipyard rules it needs are built: hull + parts within the space budget, saved builds, hull swaps that keep what fits, leaving a part behind [SPEC B2; SPEC B7; R5; HANDOFF §1].
 
-### 8.2 Recommended 0.5 scope (a recommendation, not a decided list; Atlas to confirm)
+### 8.2 Recommended 0.5 scope (a recommendation, not a decided list; Atlas to confirm) {#apsis.mvp.recommended}
 
 This list is not yet decided [S9b §4, "What is not decided"]. It is built from what is built, gated and switchable today; confirm or cut.
 
@@ -538,7 +556,7 @@ This list is not yet decided [S9b §4, "What is not decided"]. It is built from 
 
 **Gaps to close before an itch.io build** (Engine/Argus): the UI layer itself; a player warning for reckless deep flying (section 3) [R6]; and, only if a web build is chosen, a WebAssembly pilot-year bench against the 34 ms goal [SPEC D; S9b §4.1].
 
-### 8.3 Still open (open calls)
+### 8.3 Still open (open calls) {#apsis.mvp.still-open}
 
 - **The 0.5 feature list** itself (8.2 is a recommendation) [S9b §4].
 - **The client:** platform and engine for the itch.io build. The general pipeline (Godot release builds, Linux-first) is background, not an Apsis decision [S9b §4.4].
@@ -549,9 +567,9 @@ This list is not yet decided [S9b §4, "What is not decided"]. It is built from 
 
 ---
 
-## 9. Balance results, layers 1 to 8
+## 9. Balance results, layers 1 to 8 {#apsis.balance.results}
 
-### 9.1 The headline (layer 8, wide, 150 seeds, stock tank)
+### 9.1 The headline (layer 8, wide, 150 seeds, stock tank) {#apsis.balance.headline}
 
 | Style | Median net a year | Source |
 | --- | --- | --- |
@@ -570,7 +588,7 @@ This list is not yet decided [S9b §4, "What is not decided"]. It is built from 
 - Careful is never impounded (0.0% of careers against reckless's 55.3%) [R8].
 - Station spacing moves smuggling pay most: reckless earns 4.99× the hauler on compact maps (house stations 2.5 J apart or less, 29 worlds), 1.82× at 2.5–3 J (70 worlds), 1.18× past 3 J (51 worlds) [smuggler_maps.txt; R8].
 
-### 9.2 How the medians moved, layer by layer
+### 9.2 How the medians moved, layer by layer {#apsis.balance.medians}
 
 Wide (150 seeds) unless marked curated (7 maps × 3 starts). Blank = style not yet built, or not reported in that layer's source [HANDOFF §1; R4f].
 
@@ -596,7 +614,7 @@ Wide (150 seeds) unless marked curated (7 maps × 3 starts). Blank = style not y
 - **7:** stacking in full is pay-neutral; every paired t is within ±1.8 (the medians moved by path noise) [R7].
 - **8:** only the reckless moved (+25 a year, t 0.3), from the rescue surcharge and path noise [R8].
 
-### 9.3 The smuggler gate over time
+### 9.3 The smuggler gate over time {#apsis.balance.smuggler-gate}
 
 Target: reckless median 1.5–2× the hauler, below the builder, with the widest spread [SPEC B5; README 4d].
 
@@ -610,7 +628,7 @@ Target: reckless median 1.5–2× the hauler, below the builder, with the widest
 
 The margin is thin: the move from 1.51× to 1.56× is path noise (paired +25, t 0.3) on a noisy median (spread 6.35) [R8].
 
-### 9.4 Key findings by layer
+### 9.4 Key findings by layer {#apsis.balance.findings}
 
 - **Layer 1, the core:** hash RNG, integer maths, ledgers, checkpoints, input channel, intents and clearing; native = WebAssembly (layer-1 digest `278fe52db01554c1`, unchanged through layer 8) [README L2; R6; R8].
 - **Layer 2, the world:** v0.20's world ported, matched at every month end on 7 seeds × 300 years with `intents` off; general war 67 against 73 on 1,000 seeds (ratio 0.92); world sim runs 1.52 ms per sim-year native against v0.20's 6.18 [README L2; README speed].
@@ -625,7 +643,7 @@ The margin is thin: the move from 1.51× to 1.56× is path noise (paired +25, t 
 - **7:** the reckless bot flies at plotting 0 (the worst tier); the style-by-skill-tier map; plotting matters materially only for the pathfinder (−796 a year at skill 0, t −24.1); stacking in full is pay-neutral; the floor-job probe fails the smuggler gate (1.19×) [R7].
 - **8:** E4 complete; the range cliff found (section 12.2); the packer speed fix (exact, 20–29% faster than layer 7); the payout balance (`pushcost`) [R8].
 
-### 9.5 The style-by-skill-tier map (layer 8)
+### 9.5 The style-by-skill-tier map (layer 8) {#apsis.balance.skill-map}
 
 Plotting skill varied alone (0 / 15 / 30, cap 30), every habit kept [R7; R8].
 
@@ -642,7 +660,7 @@ Plotting skill varied alone (0 / 15 / 30, cap 30), every habit kept [R7; R8].
 - **The pathfinder at plotting 0** loses 796 a year (t −24.1) and 35 die; every other style's pay moves by less than t 2 across tiers [R7; R8].
 - **Mixes** show the reckless's edge comes from its habits, not its job list: careful jobs with reckless habits earn 2,478; reckless jobs with careful habits earn 1,025 [R8].
 
-### 9.6 The E-tests at layer 8
+### 9.6 The E-tests at layer 8 {#apsis.balance.e-tests}
 
 | Test | Threshold | Layer 8 | Source |
 | --- | --- | --- | --- |
@@ -663,7 +681,7 @@ Plotting skill varied alone (0 / 15 / 30, cap 30), every habit kept [R7; R8].
 
 ---
 
-## 10. Gates and tests (for Argus)
+## 10. Gates and tests (for Argus) {#apsis.gates.tests}
 
 All gates pass at layer 8 except the E3 rows marked miss [R8]. Keep every gate, zip and digest as it stands [BRIEF-9].
 
@@ -701,7 +719,7 @@ python3 tools/deep.py pilot_wide.json pilot_l3.json ; python3 tools/consistency.
 
 ---
 
-## 11. Architecture and implementation notes (for Engine)
+## 11. Architecture and implementation notes (for Engine) {#apsis.impl.notes}
 
 **Shape** [SPEC D; HANDOFF §3]
 - A C++23 library, a thin native runner for experiments, and a WebAssembly build for the browser. Same source and seed give the same hash on both.
@@ -739,11 +757,11 @@ python3 tools/deep.py pilot_wide.json pilot_l3.json ; python3 tools/consistency.
 
 ---
 
-## 12. Open questions
+## 12. Open questions {#apsis.questions.open}
 
 Each item has the data, a clear recommendation, and the same status line: **not tuned in this layer** (the sim is frozen) [BRIEF-9, notes on layer 8, items 2–3]. The recommendations are Luna's, recorded as recommendations, not as settled rulings, except 12.1, which Luna has decided [BRIEF-9; Luna 2026-11-30].
 
-### 12.1 E3 "stacked jobs used" — decided: read as "can stack" (option b)
+### 12.1 E3 "stacked jobs used" — decided: read as "can stack" (option b) {#apsis.questions.e3-stack}
 
 - **Decision:** Luna chose option (b) on 2026-11-30: E3 is read as "can stack". The 25% use row stays listed here as a miss, with no tuning [Luna 2026-11-30].
 - **Data:**
@@ -760,7 +778,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: consistent with Ruling (2026-11-30): stacking is about cargo space and the jobs taken, not tonnage. One flag for 0.7: `packFloor` 0 protects a bot balance gate and is not a technical limit; test lowering the floor job's pay with stacking allowed rather than banning it. Fun-pass issue 4.
 
-### 12.2 The law styles' range cliff
+### 12.2 The law styles' range cliff {#apsis.questions.range-cliff}
 
 - **Data:**
   - E4: with `jumps` off the law styles' pay rises +611% to +1,366% of their median; with `hulls` off +796% to +1,645% (t 12.9–38.2 across both). REPORT-8 summarises this as "6–16×" [e3e4_l8.txt; R8].
@@ -773,13 +791,15 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass, updated with D5. Status: **Ruling (2026-11-30): the range cliff is fine.** Not reopened. What this section also shows is that the balance gates are bot gates, and a player-grade build is outside what they measure. **D5:** player-grade archetypes are a report only, after S_COUNT, against the 9 styles on main; no tuning from them. If a counterweight is ever needed later, use enforcement, not pay. Source: Elias, Garfield & Gutschera (dominant strategy); Burgun. Fun-pass issue 1. See section 1.2.
 
-### 12.3 Judgement and jump-lock tiers (layer-7 decision #3)
+### 12.3 Judgement and jump-lock tiers (layer-7 decision #3) {#apsis.questions.jump-lock-tiers}
+aliases: jump-lock tiers, judgement tiers
 
 - **Data:** the skill-tier map varies plotting only; judgement (risk limit, running, backing off) and routing are habits kept fixed. Mixes are the nearest thing to a judgement axis (careful jobs with reckless habits 2,478; reckless jobs with careful habits 1,025) [R7; R8].
 - **Recommendation:** leave them for a later map; they do not block this doc. If built later: a judgement tier at risk limit 50 / 300 / 1,000 with other habits kept, and a lock tier at q 0 / 500 / 1,000 [BRIEF-9; R7; R8].
 - **Not built, not tuned in this layer.**
 
-### 12.4 `strandPushPct` 100 (rule `pushcost`)
+### 12.4 `strandPushPct` 100 (rule `pushcost`) {#apsis.questions.strand-push}
+aliases: strandPushPct, pushcost
 
 - **Data:** it doubles the rescue bill for a stranding on a strained ordinary trip and skips deep runs. Reckless rescue rose from 64 to 121 a year; jump cost (rescue + repairs) is 649 a year against law cost 600; the median is 2,320 (1.56× the hauler); every other style is unchanged (one forgetful career moves 0.2 a year). At 200 and 300 the reckless's paired change against layer 7 was −73 and −170 a year (t −0.9, −1.1) [R8].
 - **Recommendation:** keep 100 as the default [BRIEF-9].
@@ -787,7 +807,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): `strandPushPct` stays at 100.**
 
-### 12.5 Reckless push habits
+### 12.5 Reckless push habits {#apsis.questions.reckless}
 
 - **Data:** pushing is a net loss to the reckless. With its push habits off (`probe_nopush`: `reckPush` 0, `reckDblPm` 0) it earns about +540 a year (t 1.4); its median would rise from 2,320 to 2,904 and repairs fall from 528 to 225 a year [R8].
 - **Recommendation:** leave the layer-6 habits in place for now, as part of what "reckless" means; they are listed here if they need to be revisited [BRIEF-9].
@@ -795,7 +815,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): reckless stays a money-loser.** Not reopened. For the player, pushing still needs at least one situation where it is the right call (deadline jobs, escaping a scan, deep legs); Argus to confirm one pays. Source: Elias, Garfield & Gutschera (strictly dominated option). Fun-pass issue 3.
 
-### 12.6 Bot build orders and payouts (general)
+### 12.6 Bot build orders and payouts (general) {#apsis.questions.bot-builds}
 
 - **Data:**
   - Law styles: compartment, hold, Heavy, hold ×4, drive 2.0, hold ×3 (about 1.0 J; see 12.2) [NOTES L8; R8].
@@ -807,13 +827,13 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): bots get dialable traits** (0.8). That, not a retune, is the answer to the weak law-style builds in 12.2. Fun-pass issue 1.
 
-### 12.7 The smuggler gate's thin margin
+### 12.7 The smuggler gate's thin margin {#apsis.questions.smuggler-margin}
 
 - **Data:** 1.56× against a 1.50× floor; the move from layer 7's 1.51× is noise (paired +25, t 0.3); spread 6.35 [R8].
 - **Recommendation:** keep the gate as it is; watch the margin in any future payout change (12.1, 12.2 and 12.6 all press on it).
 - **Not tuned in this layer.**
 
-### 12.8 Tow insurance on the pathfinder
+### 12.8 Tow insurance on the pathfinder {#apsis.questions.tow-insurance}
 
 - **Data:** the pathfinder pays 358 a year for no claims, 22% of its median; insurance off: +22.0% (t 76.3) [R7; e3e4_l8.txt; R8].
 - **Recommendation:** keep the habit (Ruling: pathfinder tow insurance stays, unless a later redesign removes it) [SPEC notes on layer 5; R6; Ruling (2026-11-30)].
@@ -821,7 +841,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): pathfinder tow insurance stays.** Present it to the player as a hedge, with the premium and the expected claim shown. Fun-pass issue 3.
 
-### 12.9 The double agent's log share
+### 12.9 The double agent's log share {#apsis.questions.double-agent}
 
 - **Data:** 66.2% of its smuggling departures logged (325 of 491) against E3's 25–50% [e3e4_l8.txt; R8].
 - **Recommendation:** report, don't tune; the sample is small and the style rarely smuggles.
@@ -829,7 +849,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: **Ruling (2026-11-30): the double-agent share is reported, not tuned.**
 
-### 12.10 Shields and weapons earn nothing
+### 12.10 Shields and weapons earn nothing {#apsis.questions.shields-weapons}
 
 - **Data:** no bot fits either; `shields` and `weapons` off change no wide career [R7; e3e4_l8.txt; R8].
 - **Recommendation:** accept E3's "reported plainly as earning nothing" until combat (at 0.10, before 1.0) [SPEC E3; SPEC A10].
@@ -837,7 +857,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 > **Agent: Arete** · 2026-12-02 ET · fun-pass. Status: weapons do nothing until combat at 0.10 (before 1.0; Ruling (2026-11-30)), so hide them in the 0.5 builder or label them "no effect until 0.10". Shields keep a real effect. See the note in 5.2. Fun-pass issue 3.
 
-### 12.11 Smaller items carried
+### 12.11 Smaller items carried {#apsis.questions.small-items}
 
 - **Multi-ship bots:** a second ship softening a bust is not modelled; scheduled at 0.12 [HANDOFF §6; Ruling (2026-11-30)].
 - **Reckless deep flying needs a player warning:** pathfinder jobs with reckless habits strand on 33% of deep runs, 149 of 150 die [R6; R8]. Recommendation: a UI warning, no rule change.
@@ -848,7 +868,7 @@ Each item has the data, a clear recommendation, and the same status line: **not 
 
 ---
 
-## 13. The 17 layer-7 decisions and their defaults
+## 13. The 17 layer-7 decisions and their defaults {#apsis.decisions.layer-7}
 
 Defaults from REPORT-8's table. All remain vetoable; none is unwound here [R8; BRIEF-9].
 
@@ -877,7 +897,7 @@ Count: REPORT-8's summary (and the brief) say 14 settled, but its table marks 15
 
 ---
 
-## 14. The layer-8 decisions (defaults, still vetoable)
+## 14. The layer-8 decisions (defaults, still vetoable) {#apsis.decisions.layer-8}
 
 From REPORT-8, "Decisions taken" [R8]:
 
@@ -896,7 +916,7 @@ From REPORT-8, "Decisions taken" [R8]:
 
 ---
 
-## 15. Gaps, missing sources and thin sections
+## 15. Gaps, missing sources and thin sections {#apsis.gaps.sources}
 
 Reported honestly, as the briefs ask [BRIEF-9; BRIEF-9b].
 
@@ -915,7 +935,7 @@ Reported honestly, as the briefs ask [BRIEF-9; BRIEF-9b].
 
 ---
 
-## 16. Glossary
+## 16. Glossary {#apsis.glossary}
 
 - **J (jump unit):** the median lane length of the map [SPEC B1].
 - **Effective range:** drive rating × reference mass ÷ ship mass [SPEC B1].
@@ -934,7 +954,7 @@ Reported honestly, as the briefs ask [BRIEF-9; BRIEF-9b].
 
 ---
 
-## Appendix A. Notes on layer 8
+## Appendix A. Notes on layer 8 {#apsis.appendix.layer-8}
 
 Decided by Luna under delegation, 2026-11-30 [BRIEF-9]:
 
