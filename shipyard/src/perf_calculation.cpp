@@ -19,6 +19,7 @@ bool has_jump_fuel(double charges, const RulesSnapshot& rules) {
 namespace {
 struct FormulaFailure {};
 constexpr std::size_t design_probe_limit = 4096;
+constexpr std::size_t mixed_triple_catalog_limit = 16;
 
 bool uses_variable(const Json& expression, std::string_view variable) {
     if (!expression.is_array()) return expression == variable;
@@ -319,37 +320,37 @@ struct Calculator {
         // A rule may need three different part types before an unavailable
         // input becomes computable. Check the smallest mixed witness, which
         // also covers formulas whose threshold is reached by one of each.
-        // Rules are user supplied, so restrict this cubic heuristic to small
-        // catalogs. The single and pair probes above still cover larger ones.
-        if (per_part >= 3 && catalog.size() <= 16) {
-        for (auto first = catalog.begin(); first != catalog.end(); ++first) {
-            if (part_capacity(*first) < 1) continue;
-            const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
-            const auto first_mass = first->at("mass").get<double>();
-            const auto first_thrust = first->value("thrustKN", 0.0);
-            const auto first_rate = first->value("burnRate", 0.0);
-            for (auto second = std::next(first); second != catalog.end(); ++second) {
-                if (part_capacity(*second) < 1) continue;
-                const auto second_footprint = second->at("w").get<double>() * second->at("h").get<double>();
-                const auto second_mass = second->at("mass").get<double>();
-                const auto second_thrust = second->value("thrustKN", 0.0);
-                const auto second_rate = second->value("burnRate", 0.0);
-                for (auto third = std::next(second); third != catalog.end(); ++third) {
-                    if (part_capacity(*third) < 1) continue;
-                    const auto floors = std::max(current_floors,
-                        first_footprint + second_footprint +
-                        third->at("w").get<double>() * third->at("h").get<double>());
-                    if (floors > capacity || per_part < 3) continue;
-                    if (works(floors,
-                        current_components + first_mass + second_mass +
-                            third->at("mass").get<double>(),
-                        thrust + first_thrust + second_thrust +
-                            third->value("thrustKN", 0.0),
-                        burn_rate + first_rate + second_rate +
-                            third->value("burnRate", 0.0))) return true;
+        // Rules are user supplied, so bound the cubic heuristic to a small
+        // catalog. The single and pair probes above still cover larger ones.
+        if (per_part >= 3 && catalog.size() <= mixed_triple_catalog_limit) {
+            for (auto first = catalog.begin(); first != catalog.end(); ++first) {
+                if (part_capacity(*first) < 1) continue;
+                const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
+                const auto first_mass = first->at("mass").get<double>();
+                const auto first_thrust = first->value("thrustKN", 0.0);
+                const auto first_rate = first->value("burnRate", 0.0);
+                for (auto second = std::next(first); second != catalog.end(); ++second) {
+                    if (part_capacity(*second) < 1) continue;
+                    const auto second_footprint = second->at("w").get<double>() * second->at("h").get<double>();
+                    const auto second_mass = second->at("mass").get<double>();
+                    const auto second_thrust = second->value("thrustKN", 0.0);
+                    const auto second_rate = second->value("burnRate", 0.0);
+                    for (auto third = std::next(second); third != catalog.end(); ++third) {
+                        if (part_capacity(*third) < 1) continue;
+                        const auto floors = std::max(current_floors,
+                            first_footprint + second_footprint +
+                            third->at("w").get<double>() * third->at("h").get<double>());
+                        if (floors > capacity) continue;
+                        if (works(floors,
+                            current_components + first_mass + second_mass +
+                                third->at("mass").get<double>(),
+                            thrust + first_thrust + second_thrust +
+                                third->value("thrustKN", 0.0),
+                            burn_rate + first_rate + second_rate +
+                                third->value("burnRate", 0.0))) return true;
+                    }
                 }
             }
-        }
         }
         return search_counts({static_cast<double>(limit) + 1, previous_count(capacity)},
             floors_may_resolve, [&](double floors) {
