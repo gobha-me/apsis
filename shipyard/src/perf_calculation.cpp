@@ -163,12 +163,17 @@ struct Calculator {
             {{"floorCount", {0, floor_capacity()}},
              {"floorMass", FormulaRange::point(rules.at("floor").at("mass").get<double>())}});
         if (!structure) return std::nullopt;
-        // Combined components, carried craft and cargo contribute to mass.
-        // Keep their full finite domain where the local grid alone gives no
-        // bound, while still propagating any restrictions in the mass formulas.
-        const auto any = FormulaRange::all();
-        const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", any}});
+        // When every catalog part has zero mass, componentMass is exactly
+        // zero at every carry depth. Do not let an unconstrained binary64
+        // range invent a positive-mass witness in that case. For catalogs
+        // with positive-mass parts, retain the conservative full range for
+        // carried craft and other component contributions.
+        const auto catalog_components = part_total_range("mass");
+        const auto components = catalog_components.upper == 0
+            ? FormulaRange::point(0) : FormulaRange::all();
+        const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
         if (!loaded || !dry) return dry;
+        const auto any = FormulaRange::all();
         return rounded_range("loadedMass",
             {{"dryMass", *dry}, {"cargoMass", any}, {"jumpFuelMass", any},
              {"sublightFuelMass", part_total_range("sublightCapacity")}, {"carriedLoadMass", any}});
