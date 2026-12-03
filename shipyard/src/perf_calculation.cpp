@@ -141,11 +141,16 @@ struct Calculator {
     std::optional<FormulaRange> rounded_range(std::string_view name, const FormulaRanges& inputs) const {
         const auto range = bound_formula(rules.at("formulas").at(name), inputs);
         if (!range) return std::nullopt;
+        constexpr auto largest = std::numeric_limits<double>::max();
         const auto round_bound = [&](double value) {
+            // An overflowing endpoint does not make the whole range
+            // unresolvable. Keep a conservative finite bound so that the
+            // representable portion of the input domain remains available.
+            if (std::isinf(value)) return std::copysign(largest, value);
             try {
                 return round_computed(value, snapshot);
             } catch (const std::overflow_error&) {
-                return std::copysign(std::numeric_limits<double>::infinity(), value);
+                return std::copysign(largest, value);
             }
         };
         auto rounded = FormulaRange::finite(round_bound(range->lower), round_bound(range->upper));
