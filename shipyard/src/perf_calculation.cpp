@@ -20,7 +20,7 @@ namespace {
 struct FormulaFailure {};
 struct WitnessSearchLimitReached {};
 constexpr std::size_t design_probe_limit = 4096;
-constexpr std::size_t mixed_triple_catalog_limit = 16;
+constexpr std::size_t mixed_quad_catalog_limit = 16;
 constexpr std::size_t floor_search_node_limit = 4096;
 
 bool uses_variable(const Json& expression, std::string_view variable) {
@@ -333,9 +333,9 @@ struct Calculator {
         // A rule may need three different part types before an unavailable
         // input becomes computable. Check the smallest mixed witness, which
         // also covers formulas whose threshold is reached by one of each.
-        // Rules are user supplied, so bound the cubic heuristic to a small
-        // catalog. The single and pair probes above still cover larger ones.
-        if (per_part >= 3 && catalog.size() <= mixed_triple_catalog_limit) {
+        // Rules are user supplied, but omitting mixed triples beyond an
+        // arbitrary catalog size can miss a valid rule-defined witness.
+        if (per_part >= 3) {
             for (auto first = catalog.begin(); first != catalog.end(); ++first) {
                 if (part_capacity(*first) < 1) continue;
                 const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
@@ -368,7 +368,7 @@ struct Calculator {
         // Custom formulas may depend on a combination of four distinct part
         // types. Probe the one-of-each witness while the catalog remains small
         // enough for this bounded quartic check.
-        if (per_part >= 4 && catalog.size() <= mixed_triple_catalog_limit) {
+        if (per_part >= 4 && catalog.size() <= mixed_quad_catalog_limit) {
             for (auto first = catalog.begin(); first != catalog.end(); ++first) {
                 if (part_capacity(*first) < 1) continue;
                 const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
