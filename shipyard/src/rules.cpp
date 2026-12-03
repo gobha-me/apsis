@@ -293,6 +293,7 @@ FormulaRange FormulaRange::all() {
 }
 
 std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
+    if (!std::isfinite(lower) || !std::isfinite(upper)) return std::nullopt;
     const auto domain = all();
     lower = std::max(lower, domain.lower);
     upper = std::min(upper, domain.upper);
