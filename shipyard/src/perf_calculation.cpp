@@ -18,8 +18,10 @@ bool has_jump_fuel(double charges, const RulesSnapshot& rules) {
 
 namespace {
 struct FormulaFailure {};
+struct WitnessSearchLimitReached {};
 constexpr std::size_t design_probe_limit = 4096;
 constexpr std::size_t mixed_triple_catalog_limit = 16;
+constexpr std::size_t floor_search_node_limit = 4096;
 
 bool uses_variable(const Json& expression, std::string_view variable) {
     if (!expression.is_array()) return expression == variable;
@@ -40,15 +42,23 @@ double previous_count(double count) {
     return std::min(count - 1, std::nextafter(count, 0.0));
 }
 
-bool search_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
+bool search_counts_impl(FormulaRange counts, const auto& may_resolve, const auto& works,
+                        std::size_t& remaining_nodes) {
+    if (remaining_nodes == 0) throw WitnessSearchLimitReached{};
+    --remaining_nodes;
     if (counts.lower > counts.upper || !may_resolve(counts)) return false;
     const auto middle = std::floor(std::midpoint(counts.lower, counts.upper));
     // Only the scalar evaluator can confirm that a particular design resolves.
     if (works(middle)) return true;
     // Beyond binary64's exact integer range, advance by one representable count.
     const auto next = std::max(middle + 1, std::nextafter(middle, std::numeric_limits<double>::infinity()));
-    return search_counts({counts.lower, previous_count(middle)}, may_resolve, works) ||
-        search_counts({next, counts.upper}, may_resolve, works);
+    return search_counts_impl({counts.lower, previous_count(middle)}, may_resolve, works, remaining_nodes) ||
+        search_counts_impl({next, counts.upper}, may_resolve, works, remaining_nodes);
+}
+
+bool search_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
+    auto remaining_nodes = floor_search_node_limit;
+    return search_counts_impl(counts, may_resolve, works, remaining_nodes);
 }
 
 double repeated_sum(double increment, double copies) {
@@ -564,7 +574,13 @@ struct Calculator {
             }
             return false;
         };
-        if (!formula_witness(name, variables, load_inputs, needs_design_input, needs_exhaust, evaluates)) {
+        bool has_witness = false;
+        try {
+            has_witness = formula_witness(name, variables, load_inputs, needs_design_input, needs_exhaust, evaluates);
+        } catch (const WitnessSearchLimitReached&) {
+            // An incomplete search cannot prove that the design stat is unavailable.
+        }
+        if (!has_witness) {
             const auto report = [&](Issue issue) {
                 issue.details["outputPath"] = output_path;
                 add_issue(issues, std::move(issue));
