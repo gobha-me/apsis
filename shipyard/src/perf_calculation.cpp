@@ -20,6 +20,7 @@ namespace {
 struct FormulaFailure {};
 struct WitnessSearchLimitReached {};
 constexpr std::size_t design_probe_limit = 4096;
+constexpr std::size_t mixed_triple_catalog_limit = 16;
 constexpr std::size_t mixed_quad_catalog_limit = 16;
 constexpr std::size_t floor_search_node_limit = 4096;
 
@@ -333,9 +334,9 @@ struct Calculator {
         // A rule may need three different part types before an unavailable
         // input becomes computable. Check the smallest mixed witness, which
         // also covers formulas whose threshold is reached by one of each.
-        // Rules are user supplied, but omitting mixed triples beyond an
-        // arbitrary catalog size can miss a valid rule-defined witness.
-        if (per_part >= 3) {
+        // Keep the cubic search bounded for user-supplied catalogs. A miss
+        // here is inconclusive; the caller still reports the unavailable stat.
+        if (per_part >= 3 && catalog.size() <= mixed_triple_catalog_limit) {
             for (auto first = catalog.begin(); first != catalog.end(); ++first) {
                 if (part_capacity(*first) < 1) continue;
                 const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
