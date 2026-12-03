@@ -52,8 +52,11 @@ bool search_counts_impl(FormulaRange counts, const auto& may_resolve, const auto
     if (works(middle)) return true;
     // Beyond binary64's exact integer range, advance by one representable count.
     const auto next = std::max(middle + 1, std::nextafter(middle, std::numeric_limits<double>::infinity()));
-    return search_counts_impl({counts.lower, previous_count(middle)}, may_resolve, works, remaining_nodes) ||
-        search_counts_impl({next, counts.upper}, may_resolve, works, remaining_nodes);
+    // Probe the upper half first. Rule-defined bounds can be much larger than
+    // the search budget, and lower-first traversal can spend the entire budget
+    // below a valid witness near the upper bound.
+    return search_counts_impl({next, counts.upper}, may_resolve, works, remaining_nodes) ||
+        search_counts_impl({counts.lower, previous_count(middle)}, may_resolve, works, remaining_nodes);
 }
 
 bool search_counts(FormulaRange counts, const auto& may_resolve, const auto& works) {
@@ -358,6 +361,39 @@ struct Calculator {
                                 third->value("thrustKN", 0.0),
                             burn_rate + first_rate + second_rate +
                                 third->value("burnRate", 0.0))) return true;
+                    }
+                }
+            }
+        }
+        // Custom formulas may depend on a combination of four distinct part
+        // types. Probe the one-of-each witness while the catalog remains small
+        // enough for this bounded quartic check.
+        if (per_part >= 4 && catalog.size() <= mixed_triple_catalog_limit) {
+            for (auto first = catalog.begin(); first != catalog.end(); ++first) {
+                if (part_capacity(*first) < 1) continue;
+                const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
+                for (auto second = std::next(first); second != catalog.end(); ++second) {
+                    if (part_capacity(*second) < 1) continue;
+                    const auto second_footprint = second->at("w").get<double>() * second->at("h").get<double>();
+                    for (auto third = std::next(second); third != catalog.end(); ++third) {
+                        if (part_capacity(*third) < 1) continue;
+                        const auto third_footprint = third->at("w").get<double>() * third->at("h").get<double>();
+                        for (auto fourth = std::next(third); fourth != catalog.end(); ++fourth) {
+                            if (part_capacity(*fourth) < 1) continue;
+                            const auto floors = std::max(current_floors, first_footprint + second_footprint +
+                                third_footprint + fourth->at("w").get<double>() * fourth->at("h").get<double>());
+                            if (floors > capacity) continue;
+                            const auto mass = current_components + first->at("mass").get<double>() +
+                                second->at("mass").get<double>() + third->at("mass").get<double>() +
+                                fourth->at("mass").get<double>();
+                            const auto candidate_thrust = thrust + first->value("thrustKN", 0.0) +
+                                second->value("thrustKN", 0.0) + third->value("thrustKN", 0.0) +
+                                fourth->value("thrustKN", 0.0);
+                            const auto candidate_rate = burn_rate + first->value("burnRate", 0.0) +
+                                second->value("burnRate", 0.0) + third->value("burnRate", 0.0) +
+                                fourth->value("burnRate", 0.0);
+                            if (works(floors, mass, candidate_thrust, candidate_rate)) return true;
+                        }
                     }
                 }
             }
