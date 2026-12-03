@@ -22,9 +22,8 @@ including names in carried craft. Name counting is resolved by **Luna, under
 owner delegation 2026-11-23**. Vendored utf8proc 2.12.0 / Unicode 18.0.0
 supplies stateful UAX #29 segmentation. Generic JSON Schema `minLength` /
 `maxLength`, deck names, and migration notes still count Unicode scalar values.
-Grapheme counting preserves the original name bytes. The approved F22
-trim/fallback policy trims blueprint names and accepts an empty result using
-`Unnamed design`. Runtime implementation is tracked in #81.
+Grapheme counting preserves the original name bytes. F22 trim/fallback policy
+is separate from this contract and is tracked in #81 and #82.
 Integers accept mathematical integral JSON numbers, including
 1.0, within active bounds and the interoperable exact range.
 
