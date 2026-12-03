@@ -564,12 +564,10 @@ struct Calculator {
         bool rejected = false;
         bool needs_design_input = false;
         bool needs_exhaust = false;
-        std::vector<const Issue*> design_failures;
         const Issue* truncated = nullptr;
         for (auto& issue : result.issues) {
             if (issue.code == "issues_truncated") { truncated = &issue; continue; }
             if (allow_unavailable && design_failure(issue, name, variables)) {
-                design_failures.push_back(&issue);
                 Json evaluation = {{"formula", name}, {"formulaPath", issue.path}};
                 if (issue.details.contains("operator")) evaluation["operator"] = issue.details.at("operator");
                 if (issue.details.contains("operand")) evaluation["operand"] = issue.details.at("operand");
@@ -591,24 +589,11 @@ struct Calculator {
         }
         if (rejected || evaluations.empty()) throw FormulaFailure{};
         // A witness must resolve the entire expression with one consistent
-        // set of inputs. An enclosing operation can still be invalid.
-        std::optional<Issue> enclosing_failure;
+        // set of inputs. Failures from individual probes are not evidence
+        // about the actual design or about the completeness of this search.
         const auto evaluates = [&](const Json& probe) {
             auto trial = evaluate_formula(snapshot, name, probe);
-            if (trial.ok()) return true;
-            if (!enclosing_failure) {
-                for (auto& issue : trial.issues) {
-                    if (issue.code != "formula_error") continue;
-                    if (std::ranges::any_of(design_failures, [&](const Issue* failure) {
-                        return failure->path.size() > issue.path.size() &&
-                            failure->path.starts_with(issue.path) && failure->path[issue.path.size()] == '/';
-                    })) {
-                        enclosing_failure = std::move(issue);
-                        break;
-                    }
-                }
-            }
-            return false;
+            return trial.ok();
         };
         try {
             // This search is deliberately bounded and heuristic. A miss (or
@@ -618,11 +603,6 @@ struct Calculator {
             (void)formula_witness(name, variables, load_inputs, needs_design_input, needs_exhaust, evaluates);
         } catch (const WitnessSearchLimitReached&) {
             // An incomplete search cannot prove that the design stat is unavailable.
-        }
-        if (enclosing_failure) {
-            enclosing_failure->details["outputPath"] = output_path;
-            add_issue(issues, std::move(*enclosing_failure));
-            throw FormulaFailure{};
         }
         add_issue(issues, {"stat_unavailable", "warning", "This design does not define the stat; its value is n/a.",
             output_path, {{"finding", "F20"}, {"evaluations", std::move(evaluations)}}});
