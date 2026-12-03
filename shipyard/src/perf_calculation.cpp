@@ -595,7 +595,13 @@ struct Calculator {
         std::optional<Issue> enclosing_failure;
         const auto evaluates = [&](const Json& probe) {
             auto trial = evaluate_formula(snapshot, name, probe);
-            if (trial.ok()) return true;
+            if (trial.ok()) {
+                // A previous probe may have reached the enclosing operation
+                // with invalid operands. A later complete witness resolves
+                // the formula, so that earlier failure is no longer relevant.
+                enclosing_failure.reset();
+                return true;
+            }
             if (!enclosing_failure) {
                 for (auto& issue : trial.issues) {
                     if (issue.code != "formula_error") continue;
