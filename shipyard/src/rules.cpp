@@ -325,10 +325,18 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
     }
 
     // Evaluate arithmetic extrema in binary64, as in the scalar evaluator.
-    const auto extrema = [](FormulaRange a, FormulaRange b, const auto& operation) {
+    const auto saturated_range = [](double lower, double upper) {
+        const auto saturate = [](double value) {
+            constexpr auto bound = std::numeric_limits<double>::max();
+            if (std::isinf(value)) return std::copysign(bound, value);
+            return value;
+        };
+        return FormulaRange::finite(saturate(lower), saturate(upper));
+    };
+    const auto extrema = [&](FormulaRange a, FormulaRange b, const auto& operation) {
         const auto values = std::minmax({operation(a.lower, b.lower), operation(a.lower, b.upper),
                                          operation(a.upper, b.lower), operation(a.upper, b.upper)});
-        return FormulaRange::finite(values.first, values.second);
+        return saturated_range(values.first, values.second);
     };
     for (std::size_t i = 2; i < node.size(); ++i) {
         auto right = bound_formula(node[i], variables, ordered_inputs);
@@ -338,7 +346,7 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
         } else if (op == "max") {
             left = FormulaRange{std::max(left->lower, right->lower), std::max(left->upper, right->upper)};
         } else if (op == "add") {
-            left = FormulaRange::finite(left->lower + right->lower, left->upper + right->upper);
+            left = saturated_range(left->lower + right->lower, left->upper + right->upper);
         } else if (op == "sub") {
             if (node[1] == node[2] ||
                 (left->integral && node[2].is_array() && node[2][0] == "floor" && node[1] == node[2][1]))
@@ -348,14 +356,15 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
             const auto& [smaller, larger] = ordered_inputs;
             if (!smaller.empty() && node[1] == smaller && node[2] == larger) upper = std::min(upper, 0.0);
             if (!smaller.empty() && node[1] == larger && node[2] == smaller) lower = std::max(lower, 0.0);
-            left = FormulaRange::finite(lower, upper);
+            left = saturated_range(lower, upper);
         } else if (op == "mul") {
             left = extrema(*left, *right, [](double a, double b) { return a * b; });
         } else if (op == "div") {
             if (right->lower == 0 && right->upper == 0) return std::nullopt;
             if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(1);
             if (left->lower == 0 && left->upper == 0) return FormulaRange::point(0);
-            if (right->lower < 0 && right->upper > 0) return FormulaRange::finite(-infinity, infinity);
+            if (right->lower < 0 && right->upper > 0)
+                return FormulaRange::all();
             if (right->lower == 0) right->lower = smallest;
             if (right->upper == 0) right->upper = -smallest;
             left = extrema(*left, *right, [](double a, double b) { return a / b; });
