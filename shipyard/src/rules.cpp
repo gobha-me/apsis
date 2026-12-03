@@ -287,13 +287,21 @@ Result<double> evaluate_formula(const RulesSnapshot& rules, std::string_view nam
         return {std::nullopt, {error("invalid_formula", "Undefined formula.", path)}};
     return evaluate_formula_operand(rules.data().at("formulas").at(std::string(name)), variables, path);
 }
-std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
+FormulaRange FormulaRange::all() {
     constexpr auto largest = std::numeric_limits<double>::max();
-    if (upper < -largest || lower > largest) return std::nullopt;
-    return FormulaRange{std::max(lower, -largest), std::min(upper, largest)};
+    return {-largest, largest};
 }
 
-std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges& variables) {
+std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
+    const auto domain = all();
+    lower = std::max(lower, domain.lower);
+    upper = std::min(upper, domain.upper);
+    if (lower > upper) return std::nullopt;
+    return FormulaRange{lower, upper};
+}
+
+std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges& variables,
+    std::pair<std::string_view, std::string_view> ordered_inputs) {
     if (node.is_number()) return FormulaRange::point(node.get<double>());
     if (node.is_string()) {
         const auto input = variables.find(node.get_ref<const std::string&>());
@@ -304,9 +312,9 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
     const auto& op = node[0].get_ref<const std::string&>();
     constexpr auto infinity = std::numeric_limits<double>::infinity();
     constexpr auto smallest = std::numeric_limits<double>::denorm_min();
-    auto left = bound_formula(node[1], variables);
+    auto left = bound_formula(node[1], variables, ordered_inputs);
     if (!left) return std::nullopt;
-    if (op == "floor") return FormulaRange{std::floor(left->lower), std::floor(left->upper)};
+    if (op == "floor") return FormulaRange{std::floor(left->lower), std::floor(left->upper), true};
     if (op == "ln") {
         if (left->upper <= 0) return std::nullopt;
         if (left->lower == left->upper) return FormulaRange::point(std::log(left->lower));
@@ -322,7 +330,7 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
         return FormulaRange::finite(values.first, values.second);
     };
     for (std::size_t i = 2; i < node.size(); ++i) {
-        auto right = bound_formula(node[i], variables);
+        auto right = bound_formula(node[i], variables, ordered_inputs);
         if (!right) return std::nullopt;
         if (op == "min") {
             left = FormulaRange{std::min(left->lower, right->lower), std::min(left->upper, right->upper)};
@@ -331,8 +339,15 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
         } else if (op == "add") {
             left = FormulaRange::finite(left->lower + right->lower, left->upper + right->upper);
         } else if (op == "sub") {
-            if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(0);
-            left = FormulaRange::finite(left->lower - right->upper, left->upper - right->lower);
+            if (node[1] == node[2] ||
+                (left->integral && node[2].is_array() && node[2][0] == "floor" && node[1] == node[2][1]))
+                return FormulaRange::point(0);
+            auto lower = left->lower - right->upper;
+            auto upper = left->upper - right->lower;
+            const auto& [smaller, larger] = ordered_inputs;
+            if (!smaller.empty() && node[1] == smaller && node[2] == larger) upper = std::min(upper, 0.0);
+            if (!smaller.empty() && node[1] == larger && node[2] == smaller) lower = std::max(lower, 0.0);
+            left = FormulaRange::finite(lower, upper);
         } else if (op == "mul") {
             left = extrema(*left, *right, [](double a, double b) { return a * b; });
         } else if (op == "div") {

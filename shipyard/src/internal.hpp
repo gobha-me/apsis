@@ -1,5 +1,6 @@
 #pragma once
 #include <apsis/shipyard/loader.hpp>
+#include <utility>
 namespace apsis::shipyard::detail {
 inline constexpr std::size_t maxIssues = 128;
 // Stop traversal as soon as the cap is reached, including on warning-only paths.
@@ -16,13 +17,17 @@ Result<double> evaluate_formula_operand(const Json& operand, const Json& variabl
 struct FormulaRange {
     double lower;
     double upper;
+    bool integral = false;
 
     static FormulaRange point(double value) { return {value, value}; }
+    static FormulaRange all();
     static std::optional<FormulaRange> finite(double lower, double upper);
 };
 using FormulaRanges = std::map<std::string, FormulaRange, std::less<>>;
 // An empty range proves that the expression has no finite result for these inputs.
-std::optional<FormulaRange> bound_formula(const Json& operand, const FormulaRanges& variables);
+// When supplied, the first ordered input is at most the second.
+std::optional<FormulaRange> bound_formula(const Json& operand, const FormulaRanges& variables,
+    std::pair<std::string_view, std::string_view> ordered_inputs = {});
 // Performance reuses child totals by normalized blueprint path.
 using CarriedTotals = std::map<std::string, Json, std::less<>>;
 // Import bounded parser output, applying load overrides before direct totals.
