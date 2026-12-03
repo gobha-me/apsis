@@ -610,19 +610,18 @@ struct Calculator {
             }
             return false;
         };
-        bool has_witness = false;
         try {
-            has_witness = formula_witness(name, variables, load_inputs, needs_design_input, needs_exhaust, evaluates);
+            // This search is deliberately bounded and heuristic. A miss (or
+            // an exhausted search budget) cannot prove that no legal witness
+            // exists, so it must not turn a design-dependent undefined stat
+            // into a formula error.
+            (void)formula_witness(name, variables, load_inputs, needs_design_input, needs_exhaust, evaluates);
         } catch (const WitnessSearchLimitReached&) {
             // An incomplete search cannot prove that the design stat is unavailable.
         }
-        if (!has_witness) {
-            const auto report = [&](Issue issue) {
-                issue.details["outputPath"] = output_path;
-                add_issue(issues, std::move(issue));
-            };
-            if (enclosing_failure) report(std::move(*enclosing_failure));
-            else for (const auto* failure : design_failures) report(*failure);
+        if (enclosing_failure) {
+            enclosing_failure->details["outputPath"] = output_path;
+            add_issue(issues, std::move(*enclosing_failure));
             throw FormulaFailure{};
         }
         add_issue(issues, {"stat_unavailable", "warning", "This design does not define the stat; its value is n/a.",
