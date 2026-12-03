@@ -281,6 +281,41 @@ struct Calculator {
             }
             return false;
         })) return true;
+        // A witness can require a combination of distinct part types (for
+        // example, enough mass from a cargo module and enough thrust from an
+        // engine). Search bounded mixed pairs as well as repeated single types.
+        for (auto first = catalog.begin(); first != catalog.end(); ++first) {
+            const auto first_capacity = static_cast<std::size_t>(std::min(
+                part_capacity(*first), static_cast<double>(per_part)));
+            if (first_capacity == 0) continue;
+            const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
+            const auto first_mass = first->at("mass").get<double>();
+            const auto first_thrust = first->value("thrustKN", 0.0);
+            const auto first_rate = first->value("burnRate", 0.0);
+            for (auto second = std::next(first); second != catalog.end(); ++second) {
+                const auto second_capacity = static_cast<std::size_t>(std::min(
+                    part_capacity(*second), static_cast<double>(per_part)));
+                if (second_capacity == 0) continue;
+                const auto second_footprint = second->at("w").get<double>() * second->at("h").get<double>();
+                const auto second_mass = second->at("mass").get<double>();
+                const auto second_thrust = second->value("thrustKN", 0.0);
+                const auto second_rate = second->value("burnRate", 0.0);
+                for (std::size_t a = 1; a <= first_capacity; ++a) {
+                    for (std::size_t b = 1; b <= second_capacity && a + b <= per_part; ++b) {
+                        const auto floors = std::max(current_floors,
+                            first_footprint * static_cast<double>(a) +
+                            second_footprint * static_cast<double>(b));
+                        if (floors <= capacity && works(floors,
+                            current_components + first_mass * static_cast<double>(a) +
+                                second_mass * static_cast<double>(b),
+                            thrust + first_thrust * static_cast<double>(a) +
+                                second_thrust * static_cast<double>(b),
+                            burn_rate + first_rate * static_cast<double>(a) +
+                                second_rate * static_cast<double>(b))) return true;
+                    }
+                }
+            }
+        }
         return search_counts({static_cast<double>(limit) + 1, previous_count(capacity)},
             floors_may_resolve, [&](double floors) {
                 return works(floors, current_components, thrust, burn_rate);
