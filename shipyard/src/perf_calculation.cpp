@@ -319,6 +319,9 @@ struct Calculator {
         // A rule may need three different part types before an unavailable
         // input becomes computable. Check the smallest mixed witness, which
         // also covers formulas whose threshold is reached by one of each.
+        // Rules are user supplied, so restrict this cubic heuristic to small
+        // catalogs. The single and pair probes above still cover larger ones.
+        if (per_part >= 3 && catalog.size() <= 16) {
         for (auto first = catalog.begin(); first != catalog.end(); ++first) {
             if (part_capacity(*first) < 1) continue;
             const auto first_footprint = first->at("w").get<double>() * first->at("h").get<double>();
@@ -346,6 +349,7 @@ struct Calculator {
                             third->value("burnRate", 0.0))) return true;
                 }
             }
+        }
         }
         return search_counts({static_cast<double>(limit) + 1, previous_count(capacity)},
             floors_may_resolve, [&](double floors) {
