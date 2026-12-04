@@ -348,7 +348,20 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
         } else if (op == "add") {
             left = saturated_range(left->lower + right->lower, left->upper + right->upper);
         } else if (op == "sub") {
-            if (node[1] == node[2] ||
+            const auto is_identity_add = [](const Json& expression, const Json& value) {
+                if (!expression.is_array() || expression.empty() || expression[0] != "add") return false;
+                for (std::size_t i = 1; i < expression.size(); ++i) {
+                    if (expression[i] == value) {
+                        for (std::size_t j = 1; j < expression.size(); ++j) {
+                            if (j != i && expression[j].is_number() && expression[j].get<double>() == 0)
+                                return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            if (node[1] == node[2] || is_identity_add(node[2], node[1]) ||
+                is_identity_add(node[1], node[2]) ||
                 (left->integral && node[2].is_array() && node[2][0] == "floor" && node[1] == node[2][1]))
                 return FormulaRange::point(0);
             auto lower = left->lower - right->upper;
