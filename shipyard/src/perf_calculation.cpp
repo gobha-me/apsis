@@ -258,7 +258,7 @@ struct Calculator {
         // even when one endpoint is a valid input. Check the finite design
         // bounds as concrete witnesses before treating the formula as
         // unavailable for every allowed design.
-        if (needs_design_input && input != "burnRate" && ranges.contains(input)) {
+        if (needs_design_input && ranges.contains(input)) {
             const auto domain = ranges.at(std::string(input));
             for (const auto endpoint : {domain.lower, domain.upper}) {
                 ranges.at(std::string(input)) = FormulaRange::point(endpoint);
