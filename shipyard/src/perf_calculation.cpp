@@ -172,6 +172,11 @@ struct Calculator {
         const auto components = catalog_components;
         const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
         if (!loaded || !dry) return dry;
+        // The loaded-mass inputs below do not all have a rule-defined global
+        // upper bound (notably carried cargo). Do not use them to prove a
+        // positive-mass witness when no accepted design can have positive dry
+        // mass; that would turn an actually invalid formula into n/a.
+        if (dry->upper <= 0) return std::nullopt;
         const auto any = FormulaRange::all();
         return rounded_range("loadedMass",
             {{"dryMass", *dry}, {"cargoMass", any}, {"jumpFuelMass", any},
