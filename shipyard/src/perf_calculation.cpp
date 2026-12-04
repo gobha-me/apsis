@@ -267,6 +267,23 @@ struct Calculator {
             while (!pending.empty() && examined++ < max_subranges) {
                 const auto current = pending.back();
                 pending.pop_back();
+                if (current.integral) {
+                    // Integral inputs have no legal witnesses between adjacent
+                    // integers. Keep every child range aligned to the discrete
+                    // domain so fractional-only results cannot prove availability.
+                    const auto lower = std::ceil(current.lower);
+                    const auto upper = std::floor(current.upper);
+                    if (lower > upper) continue;
+                    const FormulaRange integral_range{lower, upper, true};
+                    ranges.at(std::string(input)) = integral_range;
+                    if (resolves()) return true;
+                    if (lower == upper) continue;
+                    const auto midpoint = std::floor(lower / 2 + upper / 2);
+                    if (midpoint < lower || midpoint >= upper) continue;
+                    pending.push_back({midpoint + 1, upper, true});
+                    pending.push_back({lower, midpoint, true});
+                    continue;
+                }
                 ranges.at(std::string(input)) = current;
                 if (resolves()) return true;
                 const auto midpoint = current.lower / 2 + current.upper / 2;
