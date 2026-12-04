@@ -165,14 +165,11 @@ struct Calculator {
             {{"floorCount", {0, floor_capacity()}},
              {"floorMass", FormulaRange::point(rules.at("floor").at("mass").get<double>())}});
         if (!structure) return std::nullopt;
-        // When every catalog part has zero mass, componentMass is exactly
-        // zero at every carry depth. Do not let an unconstrained binary64
-        // range invent a positive-mass witness in that case. For catalogs
-        // with positive-mass parts, retain the conservative full range for
-        // carried craft and other component contributions.
+        // Bound componentMass by the total that accepted designs can contain.
+        // An unconstrained range invents values outside the catalog's input
+        // domain and prevents useful endpoint witnesses from being checked.
         const auto catalog_components = part_total_range("mass");
-        const auto components = catalog_components.upper == 0
-            ? FormulaRange::point(0) : FormulaRange::all();
+        const auto components = catalog_components;
         const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
         if (!loaded || !dry) return dry;
         const auto any = FormulaRange::all();
@@ -250,9 +247,25 @@ struct Calculator {
             ranges.emplace("exhaustVelocity", *exhaust);
         }
         const auto& expression = rules.at("formulas").at(name);
-        if (name == "deltaV")
-            return bound_formula(expression, ranges, {"endMass", "startMass"}).has_value();
-        return bound_formula(expression, ranges).has_value();
+        const auto resolves = [&] {
+            if (name == "deltaV")
+                return bound_formula(expression, ranges, {"endMass", "startMass"}).has_value();
+            return bound_formula(expression, ranges).has_value();
+        };
+        if (resolves()) return true;
+
+        // Interval arithmetic rejects a divisor range that includes zero,
+        // even when one endpoint is a valid input. Check the finite design
+        // bounds as concrete witnesses before treating the formula as
+        // unavailable for every allowed design.
+        if (needs_design_input && input != "burnRate" && ranges.contains(input)) {
+            const auto domain = ranges.at(std::string(input));
+            for (const auto endpoint : {domain.lower, domain.upper}) {
+                ranges.at(std::string(input)) = FormulaRange::point(endpoint);
+                if (resolves()) return true;
+            }
+        }
+        return false;
     }
 
     static Json metric(const std::optional<double>& value) {
