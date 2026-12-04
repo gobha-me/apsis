@@ -301,6 +301,24 @@ std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
     return FormulaRange{lower, upper};
 }
 
+namespace {
+std::string formula_key(const Json& node) {
+    if (!node.is_array() || node.empty()) return node.dump();
+    std::vector<std::string> operands;
+    operands.reserve(node.size() - 1);
+    for (std::size_t i = 1; i < node.size(); ++i) operands.push_back(formula_key(node[i]));
+    const auto& op = node[0].get_ref<const std::string&>();
+    if (op == "add" || op == "mul" || op == "min" || op == "max")
+        std::sort(operands.begin(), operands.end());
+    std::string key = "[" + node[0].dump();
+    for (const auto& operand : operands) key += "," + operand;
+    return key + "]";
+}
+bool same_formula(const Json& left, const Json& right) {
+    return formula_key(left) == formula_key(right);
+}
+} // namespace
+
 std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges& variables,
     std::pair<std::string_view, std::string_view> ordered_inputs) {
     if (node.is_number()) return FormulaRange::point(node.get<double>());
@@ -360,7 +378,7 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
                 }
                 return false;
             };
-            if (node[1] == node[2] || is_identity_add(node[2], node[1]) ||
+            if (same_formula(node[1], node[2]) || is_identity_add(node[2], node[1]) ||
                 is_identity_add(node[1], node[2]) ||
                 (left->integral && node[2].is_array() && node[2][0] == "floor" && node[1] == node[2][1]))
                 return FormulaRange::point(0);
