@@ -82,11 +82,14 @@ std::optional<double> evaluate(const Json& node, const Json& vars, const std::st
     if (op == "add" || op == "mul") {
         double result = op == "mul" ? 1 : 0;
         for (const auto& value : values) {
-            if (!value) return std::nullopt;
+            if (!value) {
+                complete = false;
+                continue;
+            }
             result = op == "mul" ? result * *value : result + *value;
             if (!std::isfinite(result)) return fail("Formula intermediate result is not finite.");
         }
-        return result;
+        return complete ? std::optional<double>(result) : std::nullopt;
     }
     if (!complete) return std::nullopt;
     double result = 0;
@@ -368,15 +371,29 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
         } else if (op == "sub") {
             const auto is_identity_add = [](const Json& expression, const Json& value) {
                 if (!expression.is_array() || expression.empty() || expression[0] != "add") return false;
+                bool found_value = false;
                 for (std::size_t i = 1; i < expression.size(); ++i) {
                     if (expression[i] == value) {
-                        for (std::size_t j = 1; j < expression.size(); ++j) {
-                            if (j != i && expression[j].is_number() && expression[j].get<double>() == 0)
-                                return true;
-                        }
+                        if (found_value) return false;
+                        found_value = true;
+                    } else if (!expression[i].is_number() || expression[i].get<double>() != 0) {
+                        return false;
                     }
                 }
-                return false;
+                return found_value;
+            };
+            const auto has_nonnegative_offset = [](const Json& expression, const Json& value) {
+                if (!expression.is_array() || expression.empty() || expression[0] != "add") return false;
+                bool found_value = false;
+                for (std::size_t i = 1; i < expression.size(); ++i) {
+                    if (expression[i] == value) {
+                        if (found_value) return false;
+                        found_value = true;
+                    } else if (!expression[i].is_number() || expression[i].get<double>() < 0) {
+                        return false;
+                    }
+                }
+                return found_value;
             };
             if (same_formula(node[1], node[2]) || is_identity_add(node[2], node[1]) ||
                 is_identity_add(node[1], node[2]) ||
@@ -384,6 +401,8 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
                 return FormulaRange::point(0);
             auto lower = left->lower - right->upper;
             auto upper = left->upper - right->lower;
+            if (has_nonnegative_offset(node[2], node[1])) upper = std::min(upper, 0.0);
+            if (has_nonnegative_offset(node[1], node[2])) lower = std::max(lower, 0.0);
             const auto& [smaller, larger] = ordered_inputs;
             if (!smaller.empty() && node[1] == smaller && node[2] == larger) upper = std::min(upper, 0.0);
             if (!smaller.empty() && node[1] == larger && node[2] == smaller) lower = std::max(lower, 0.0);
