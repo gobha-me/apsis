@@ -170,6 +170,61 @@ int main() {
     // Target0/visitor1 exercises the opposite direction of the deck comparison.
     outcome(run(host(), visitor, orthogonal, schema), false, 1, 1, 1, 0, 0);
   });
+  suite.run("upper port requires deck and distance to match on one airlock", [&] {
+    const auto add_upper_deck = [](Json &design, std::string_view part, int y,
+                                   int rotation) {
+      add_module(design, "ladder", 8, 10);
+      auto upper = blank();
+      upper["nextId"] = design.at("nextId");
+      fill_rectangle(upper, 6, 10, 3, y - 10 + 1);
+      add_module(upper, "ladder", 8, 10);
+      const auto id = add_module(upper, part, 6, y, rotation);
+      design["nextId"] = upper.at("nextId");
+      design["decks"].push_back(std::move(upper["decks"][0]));
+      return id;
+    };
+
+    auto station = orthogonal_station();
+    const auto upper_port = add_upper_deck(station, "dockingPort", 11, 0);
+    require(validate(station.dump(), orthogonal, schema).at("pass") == true,
+            "The two station ports have clear approaches and crew routes");
+
+    auto visitor = aligned_visitor();
+    visitor["decks"][0]["modules"][3]["y"] = 11;
+    add_upper_deck(visitor, "airlock", 13, 1);
+    require(dock_at_port(station, visitor, orthogonal, schema).at("pass") == true,
+            "The lower port can use the coincident lower-deck airlock");
+
+    const auto check_upper_port = [&](bool fits) {
+      require(validate(visitor.dump(), orthogonal, schema).at("pass") == true,
+              "Both visitor decks remain structurally valid and connected");
+      const auto report = dock(station.dump(), 1, upper_port, visitor.dump(),
+                               orthogonal, schema);
+      const auto &data = report.at("data");
+      const auto &target = data.at("target");
+      const auto &checks = data.at("checks");
+      require(target.at("deck") == 1 && target.at("moduleId") == upper_port,
+              "The upper-deck port remains the selected target");
+      require(checks.at("a").at("status") == "PASS" &&
+                  checks.at("b").at("status") == "PASS" &&
+                  checks.at("d").at("status") == "PASS",
+              "Structure, crew access and clearance pass on both placements");
+      auto details = port_policy_details();
+      details.update({{"airlockCount", 2}, {"compatibleInterfaceCount", 2},
+                      {"exteriorOutwardCount", 2}, {"sameDeckExteriorCount", 1},
+                      {"alignedAirlockCount", fits ? 1 : 0}});
+      require(checks.at("c").at("details") == details &&
+                  checks.at("c").at("status") == (fits ? "PASS" : "FAIL") &&
+                  report.at("pass") == fits && data.at("pending") == false &&
+                  has_issue(report, "dock_no_matching_airlock") == !fits &&
+                  !has_issue(report, "pending_F21"),
+              "Only the upper airlock can qualify at the selected port");
+    };
+
+    check_upper_port(false); // Coincident below, two cells away on target deck.
+    visitor["decks"][1]["modules"][1]["y"] = 12;
+    check_upper_port(true); // One cell away on the target deck.
+  });
   suite.run("alignment uses the selected port centre", [&] {
     auto station = blank("station");
     const auto near_port = add_module(station, "dockingPort", 10, 10);
@@ -304,6 +359,28 @@ int main() {
           outcome(run(host(target), ship(10, 10, air), configured, schema),
                   fits, 1, 1, 1, 1, fits ? 1 : 0);
         }
+    }
+  });
+  suite.run("a floor at either end of a rotated outward face excludes the airlock", [&] {
+    auto data = active.data();
+    dimensions(data, 2, 1, 2, 1);
+    const auto configured = changed_rules(data, schema);
+    const auto station = host(1);
+    auto visitor = ship(10, 10, 1);
+    fill_rectangle(visitor, 10, 11, 1, 1);
+    fill_rectangle(visitor, 8, 12, 3, 1);
+
+    // The 1x2 rotated airlock faces left. Floor two columns to its left
+    // affects approach, while check (c) inspects the adjacent face at x=9.
+    auto distant_floor = visitor;
+    fill_rectangle(distant_floor, 8, 11, 1, 1);
+    outcome(run(station, distant_floor, configured, schema), true);
+
+    for (int y : {10, 11}) {
+      auto adjacent_floor = visitor;
+      fill_rectangle(adjacent_floor, 9, y, 1, 1);
+      outcome(run(station, adjacent_floor, configured, schema),
+              false, 1, 1, 0, 0, 0);
     }
   });
   suite.run("full real control certifies while old distant geometry fails c", [&] {
