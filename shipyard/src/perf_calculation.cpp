@@ -131,7 +131,9 @@ struct Calculator {
         double maximum = 0;
         for (const auto& part : rules.at("parts"))
             maximum = std::max(maximum, part.value(field, 0.0));
-        const auto count = std::min(floor_capacity(), rules.at("limits").at("maxModuleId").get<double>());
+        // maxModuleId is the inclusive upper ID; valid IDs start at zero.
+        const auto count = std::min(floor_capacity(),
+            rules.at("limits").at("maxModuleId").get<double>() + 1.0);
         // Every accepted design has at most this many modules. Adding the
         // largest contribution at every step bounds even mixed catalogs and
         // preserves the rounding of the calculator's accumulation.
