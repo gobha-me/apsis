@@ -265,6 +265,12 @@ struct Calculator {
                 ranges.at(std::string(input)) = FormulaRange::point(witness);
                 if (resolves()) return true;
             }
+            // Failure at a few probes cannot prove that the formula is
+            // undefined throughout a non-singleton domain. Keep it as an
+            // unavailable design stat unless interval analysis or a concrete
+            // witness establishes the result; only a point domain can prove
+            // that no other design input is possible.
+            if (domain.lower < domain.upper) return true;
         }
         return false;
     }
