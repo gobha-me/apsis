@@ -277,10 +277,10 @@ struct Calculator {
                 pending.push_back({midpoint, current.upper, current.integral});
                 pending.push_back({current.lower, midpoint, current.integral});
             }
-            // A bounded search can prove invalidity only when every subrange
-            // was examined and rejected. If it stops with unexplored or
-            // unsplittable ranges, preserve the design as unavailable.
-            if (unresolved || !pending.empty()) return true;
+            // Only a concrete finite witness can establish that this formula
+            // is unavailable for some legal design. An exhausted or
+            // unsplittable search is inconclusive, so keep F10 strict.
+            if (unresolved || !pending.empty()) return false;
         }
         return false;
     }
