@@ -260,8 +260,9 @@ struct Calculator {
         // unavailable for every allowed design.
         if (needs_design_input && ranges.contains(input)) {
             const auto domain = ranges.at(std::string(input));
-            for (const auto endpoint : {domain.lower, domain.upper}) {
-                ranges.at(std::string(input)) = FormulaRange::point(endpoint);
+            const auto midpoint = domain.lower / 2 + domain.upper / 2;
+            for (const auto witness : {domain.lower, midpoint, domain.upper}) {
+                ranges.at(std::string(input)) = FormulaRange::point(witness);
                 if (resolves()) return true;
             }
         }
