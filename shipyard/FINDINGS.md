@@ -1018,15 +1018,10 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The following three prototype differences are **Open for Luna, not guessed**,
+The following two prototype differences are **Open for Luna, not guessed**,
 with no value picked. Current behaviour is an **interim interpretation**, not
 a settled technical encoding contract:
 
-- Name-length counting: blueprint names and ship/station default names count
-  extended grapheme clusters under the active name cap, preserving the input
-  UTF-8 bytes without normalization. Deck names and migration-note limits are
-  separate decisions. The prototype comparison does not reopen this resolved
-  choice.
 - Label trimming and fallback: the current loader preserves empty and
   whitespace-only labels without trimming or a fallback; the prototype's
   `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
