@@ -4,8 +4,10 @@ from fractions import Fraction
 import json
 import math
 import unittest
+from unittest.mock import patch
 
-from tools.seed_runner import SeedOutcome, run_seeds, wilson_interval
+from tools import seed_runner
+from tools.seed_runner import SeedOutcome, iter_seed_runs, run_seeds, wilson_interval
 
 
 class WilsonIntervalTests(unittest.TestCase):
@@ -41,6 +43,34 @@ class WilsonIntervalTests(unittest.TestCase):
         self.assertEqual(interval["confidence"], confidence)
         self.assertAlmostEqual(interval["lower"], 0.5 - math.sqrt(3) / 6, places=12)
         self.assertAlmostEqual(interval["upper"], 0.5 + math.sqrt(3) / 6, places=12)
+
+    def test_shared_bounds_receive_the_confidence_quantile(self):
+        confidence = math.erf(1 / math.sqrt(2))
+        with patch.object(
+            seed_runner, "wilson_bounds", return_value=(0.25, 0.7)
+        ) as bounds:
+            interval = wilson_interval(1, 2, confidence)
+
+        bounds.assert_called_once()
+        passed, completed, z = bounds.call_args.args
+        self.assertEqual((passed, completed), (1, 2))
+        self.assertAlmostEqual(z, 1.0, places=12)
+        self.assertEqual(
+            interval,
+            {"method": "wilson", "confidence": confidence, "lower": 0.25, "upper": 0.7},
+        )
+
+    def test_empty_and_invalid_samples_bypass_shared_bounds(self):
+        with patch.object(seed_runner, "wilson_bounds") as bounds:
+            interval = wilson_interval(0, 0)
+            with self.assertRaisesRegex(ValueError, "counts must be integers"):
+                wilson_interval(2, 1)
+            with self.assertRaisesRegex(ValueError, "confidence must be"):
+                wilson_interval(1, 1, 1.0)
+
+        self.assertIsNone(interval["lower"])
+        self.assertIsNone(interval["upper"])
+        bounds.assert_not_called()
 
     def test_wider_confidence_expands_interval(self):
         narrow = wilson_interval(3, 10, 0.8)
@@ -142,6 +172,64 @@ class WilsonIntervalTests(unittest.TestCase):
                     )
                     self.assertIs(type(interval["confidence"]), float)
                     self.assertEqual(interval["confidence"], float(confidence))
+
+
+class IterSeedRunsTests(unittest.TestCase):
+    def test_reads_only_through_the_current_distinct_seed(self):
+        events = []
+
+        def seeds():
+            for seed in (5, 5, 2):
+                events.append(("input", seed))
+                yield seed
+            self.fail("an unrequested seed was read")
+
+        def adapter(seed):
+            events.append(("hook", seed))
+            return {"label": f"seed {seed}"}
+
+        runs = iter_seed_runs(seeds(), adapter)
+        self.assertEqual(events, [])
+        self.assertEqual(next(runs), (5, {"label": "seed 5"}))
+        self.assertEqual(events, [("input", 5), ("hook", 5)])
+        self.assertEqual(next(runs), (2, {"label": "seed 2"}))
+        self.assertEqual(
+            events,
+            [("input", 5), ("hook", 5), ("input", 5), ("input", 2), ("hook", 2)],
+        )
+
+    def test_hook_failure_propagates_before_reading_the_next_seed(self):
+        calls = []
+        failure = RuntimeError("seed adapter failed")
+
+        def seeds():
+            yield 4
+            yield 9
+            self.fail("a seed after the hook failure was read")
+
+        def adapter(seed):
+            calls.append(seed)
+            if seed == 9:
+                raise failure
+            return seed * 2
+
+        runs = iter_seed_runs(seeds(), adapter)
+        self.assertEqual(next(runs), (4, 8))
+        with self.assertRaises(RuntimeError) as raised:
+            next(runs)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(calls, [4, 9])
+
+    def test_invalid_later_seed_respects_validation_mode(self):
+        for validate_all, expected_calls in ((False, [1]), (True, [])):
+            with self.subTest(validate_all=validate_all):
+                calls = []
+                runs = iter_seed_runs(
+                    [1, 1, True, 7], calls.append, validate_all=validate_all
+                )
+                with self.assertRaisesRegex(TypeError, "seeds must be integers"):
+                    list(runs)
+                self.assertEqual(calls, expected_calls)
 
 
 class RunSeedsTests(unittest.TestCase):
