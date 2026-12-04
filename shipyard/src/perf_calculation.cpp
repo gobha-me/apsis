@@ -172,15 +172,18 @@ struct Calculator {
         const auto components = catalog_components;
         const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
         if (!loaded || !dry) return dry;
-        // The loaded-mass inputs below do not all have a rule-defined global
-        // upper bound (notably carried cargo). Do not use them to prove a
-        // positive-mass witness when no accepted design can have positive dry
-        // mass; that would turn an actually invalid formula into n/a.
-        if (dry->upper <= 0) return std::nullopt;
-        const auto any = FormulaRange::all();
+        // Use the loads actually accepted for this calculation. Unbounded
+        // intervals invent impossible negative cargo/fuel/carried loads (and
+        // arbitrarily large positive ones), which can make an invalid formula
+        // look resolvable when the design has no such mass source.
+        const auto cargo = rounded_range("cargoMass", cargo_inputs(loads.at("cargo").get<double>()));
+        const auto jump_fuel = rounded_range("jumpFuelMass", jump_fuel_inputs(loads.at("jumpFuel").get<double>()));
+        if (!cargo || !jump_fuel) return std::nullopt;
+        const auto carried = FormulaRange::point(number("carriedCurrentMass") - number("carriedDryMass"));
+        const auto sublight = FormulaRange::point(number("sublightFuel") * loads.at("sublightFuel").get<double>());
         return rounded_range("loadedMass",
-            {{"dryMass", *dry}, {"cargoMass", any}, {"jumpFuelMass", any},
-             {"sublightFuelMass", part_total_range("sublightCapacity")}, {"carriedLoadMass", any}});
+            {{"dryMass", *dry}, {"cargoMass", *cargo}, {"jumpFuelMass", *jump_fuel},
+             {"sublightFuelMass", sublight}, {"carriedLoadMass", carried}});
     }
 
     Json cargo_inputs(double fraction) const {
