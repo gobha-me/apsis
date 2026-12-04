@@ -263,16 +263,24 @@ struct Calculator {
             std::vector<FormulaRange> pending{domain};
             constexpr std::size_t max_subranges = 8192;
             std::size_t examined = 0;
+            bool unresolved = false;
             while (!pending.empty() && examined++ < max_subranges) {
                 const auto current = pending.back();
                 pending.pop_back();
                 ranges.at(std::string(input)) = current;
                 if (resolves()) return true;
                 const auto midpoint = current.lower / 2 + current.upper / 2;
-                if (midpoint == current.lower || midpoint == current.upper) continue;
+                if (midpoint == current.lower || midpoint == current.upper) {
+                    unresolved = true;
+                    continue;
+                }
                 pending.push_back({midpoint, current.upper, current.integral});
                 pending.push_back({current.lower, midpoint, current.integral});
             }
+            // A bounded search can prove invalidity only when every subrange
+            // was examined and rejected. If it stops with unexplored or
+            // unsplittable ranges, preserve the design as unavailable.
+            if (unresolved || !pending.empty()) return true;
         }
         return false;
     }
