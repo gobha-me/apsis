@@ -308,7 +308,7 @@ std::string formula_key(const Json& node) {
     operands.reserve(node.size() - 1);
     for (std::size_t i = 1; i < node.size(); ++i) operands.push_back(formula_key(node[i]));
     const auto& op = node[0].get_ref<const std::string&>();
-    if (op == "add" || op == "mul" || op == "min" || op == "max")
+    if (op == "min" || op == "max")
         std::sort(operands.begin(), operands.end());
     std::string key = "[" + node[0].dump();
     for (const auto& operand : operands) key += "," + operand;
