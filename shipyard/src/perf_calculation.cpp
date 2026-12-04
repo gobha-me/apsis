@@ -254,23 +254,25 @@ struct Calculator {
         };
         if (resolves()) return true;
 
-        // Interval arithmetic rejects a divisor range that includes zero,
-        // even when one endpoint is a valid input. Check the finite design
-        // bounds as concrete witnesses before treating the formula as
-        // unavailable for every allowed design.
+        // Interval arithmetic can reject a wide input domain because its
+        // divisor range includes zero. Subdivide that domain until a finite
+        // subrange proves a witness, or all subranges are proven invalid.
+        // A bounded search that cannot prove either result keeps F10 strict.
         if (needs_design_input && ranges.contains(input)) {
             const auto domain = ranges.at(std::string(input));
-            const auto midpoint = domain.lower / 2 + domain.upper / 2;
-            for (const auto witness : {domain.lower, midpoint, domain.upper}) {
-                ranges.at(std::string(input)) = FormulaRange::point(witness);
+            std::vector<FormulaRange> pending{domain};
+            constexpr std::size_t max_subranges = 8192;
+            std::size_t examined = 0;
+            while (!pending.empty() && examined++ < max_subranges) {
+                const auto current = pending.back();
+                pending.pop_back();
+                ranges.at(std::string(input)) = current;
                 if (resolves()) return true;
+                const auto midpoint = current.lower / 2 + current.upper / 2;
+                if (midpoint == current.lower || midpoint == current.upper) continue;
+                pending.push_back({midpoint, current.upper, current.integral});
+                pending.push_back({current.lower, midpoint, current.integral});
             }
-            // Failure at a few probes cannot prove that the formula is
-            // undefined throughout a non-singleton domain. Keep it as an
-            // unavailable design stat unless interval analysis or a concrete
-            // witness establishes the result; only a point domain can prove
-            // that no other design input is possible.
-            if (domain.lower < domain.upper) return true;
         }
         return false;
     }
