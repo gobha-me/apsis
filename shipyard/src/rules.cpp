@@ -3,9 +3,9 @@
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <stdexcept>
-
 namespace apsis::shipyard {
 namespace {
 using Signature = std::set<std::string>;
@@ -69,28 +69,31 @@ std::optional<double> evaluate(const Json& node, const Json& vars, const std::st
     }
     std::vector<std::optional<double>> values;
     bool complete = true;
-    // Evaluate every operand so an F20 failure cannot hide a sibling error.
+    // Visit independent operands even after one fails. In particular an F20
+    // exclusion must never conceal an unrelated invalid sibling expression.
     for (std::size_t i = 1; i < node.size(); ++i) {
         const auto value = evaluate(node[i], vars, path + "/" + std::to_string(i), issues);
         values.push_back(value);
         if (!value) complete = false;
     }
     const auto op = node[0].get<std::string>();
-    // A known zero divisor is invalid even when the numerator failed.
     if (op == "div" && values[1] == 0)
         return fail("Formula divides by zero.", {{"operator", "div"}, {"denominator", *values[1]}});
-    double result = 0;
     if (op == "add" || op == "mul") {
-        result = op == "mul" ? 1 : 0;
-        // An unavailable operand stops the reduction, but the known prefix
-        // can already have overflowed.
+        double result = op == "mul" ? 1 : 0;
         for (const auto& value : values) {
-            if (!value) return std::nullopt;
+            if (!value) {
+                complete = false;
+                continue;
+            }
             result = op == "mul" ? result * *value : result + *value;
             if (!std::isfinite(result)) return fail("Formula intermediate result is not finite.");
         }
-    } else if (!complete) return std::nullopt;
-    else if (op == "sub") result = *values[0] - *values[1];
+        return complete ? std::optional<double>(result) : std::nullopt;
+    }
+    if (!complete) return std::nullopt;
+    double result = 0;
+    if (op == "sub") result = *values[0] - *values[1];
     else if (op == "div") result = *values[0] / *values[1];
     else if (op == "floor") result = std::floor(*values[0]);
     else if (op == "ln") {
@@ -269,19 +272,157 @@ Result<RulesSnapshot> load_rules(std::string_view bytes, const SchemaSet& schema
     }
 }
 namespace detail {
-Result<double> evaluate_formula(const RulesSnapshot& rules, std::string_view name, const Json& variables) {
-    const auto path = "/formulas/" + std::string(name);
-    if (!rules.data().at("formulas").contains(name))
-        return {std::nullopt, {error("invalid_formula", "Undefined formula.", path)}};
+Result<double> evaluate_formula_operand(const Json& operand, const Json& variables, const std::string& path) {
     std::vector<Issue> issues;
     std::optional<double> value;
     try {
-        value = evaluate(rules.data().at("formulas").at(std::string(name)), variables, path, issues);
+        value = evaluate(operand, variables, path, issues);
     } catch (const IssueLimitReached&) {
         // The shared marker already records the omitted formula diagnostics.
     }
     sort_issues(issues);
     return {value, std::move(issues)};
+}
+
+Result<double> evaluate_formula(const RulesSnapshot& rules, std::string_view name, const Json& variables) {
+    const auto path = "/formulas/" + std::string(name);
+    if (!rules.data().at("formulas").contains(name))
+        return {std::nullopt, {error("invalid_formula", "Undefined formula.", path)}};
+    return evaluate_formula_operand(rules.data().at("formulas").at(std::string(name)), variables, path);
+}
+FormulaRange FormulaRange::all() {
+    constexpr auto largest = std::numeric_limits<double>::max();
+    return {-largest, largest};
+}
+
+std::optional<FormulaRange> FormulaRange::finite(double lower, double upper) {
+    if (!std::isfinite(lower) || !std::isfinite(upper)) return std::nullopt;
+    const auto domain = all();
+    lower = std::max(lower, domain.lower);
+    upper = std::min(upper, domain.upper);
+    if (lower > upper) return std::nullopt;
+    return FormulaRange{lower, upper};
+}
+
+namespace {
+std::string formula_key(const Json& node) {
+    if (!node.is_array() || node.empty()) return node.dump();
+    std::vector<std::string> operands;
+    operands.reserve(node.size() - 1);
+    for (std::size_t i = 1; i < node.size(); ++i) operands.push_back(formula_key(node[i]));
+    const auto& op = node[0].get_ref<const std::string&>();
+    if (op == "min" || op == "max")
+        std::sort(operands.begin(), operands.end());
+    std::string key = "[" + node[0].dump();
+    for (const auto& operand : operands) key += "," + operand;
+    return key + "]";
+}
+bool same_formula(const Json& left, const Json& right) {
+    return formula_key(left) == formula_key(right);
+}
+} // namespace
+
+std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges& variables,
+    std::pair<std::string_view, std::string_view> ordered_inputs) {
+    if (node.is_number()) return FormulaRange::point(node.get<double>());
+    if (node.is_string()) {
+        const auto input = variables.find(node.get_ref<const std::string&>());
+        if (input == variables.end()) return std::nullopt;
+        return input->second;
+    }
+
+    const auto& op = node[0].get_ref<const std::string&>();
+    constexpr auto infinity = std::numeric_limits<double>::infinity();
+    constexpr auto smallest = std::numeric_limits<double>::denorm_min();
+    auto left = bound_formula(node[1], variables, ordered_inputs);
+    if (!left) return std::nullopt;
+    if (op == "floor") return FormulaRange{std::floor(left->lower), std::floor(left->upper), true};
+    if (op == "ln") {
+        if (left->upper <= 0) return std::nullopt;
+        if (left->lower == left->upper) return FormulaRange::point(std::log(left->lower));
+        const auto lowest = std::max(left->lower, smallest);
+        return FormulaRange{std::nextafter(std::log(lowest), -infinity),
+                            std::nextafter(std::log(left->upper), infinity)};
+    }
+
+    // Evaluate arithmetic extrema in binary64, as in the scalar evaluator.
+    const auto saturated_range = [](double lower, double upper) {
+        const auto saturate = [](double value) {
+            constexpr auto bound = std::numeric_limits<double>::max();
+            if (std::isinf(value)) return std::copysign(bound, value);
+            return value;
+        };
+        return FormulaRange::finite(saturate(lower), saturate(upper));
+    };
+    const auto extrema = [&](FormulaRange a, FormulaRange b, const auto& operation) {
+        const auto values = std::minmax({operation(a.lower, b.lower), operation(a.lower, b.upper),
+                                         operation(a.upper, b.lower), operation(a.upper, b.upper)});
+        return saturated_range(values.first, values.second);
+    };
+    for (std::size_t i = 2; i < node.size(); ++i) {
+        auto right = bound_formula(node[i], variables, ordered_inputs);
+        if (!right) return std::nullopt;
+        if (op == "min") {
+            left = FormulaRange{std::min(left->lower, right->lower), std::min(left->upper, right->upper)};
+        } else if (op == "max") {
+            left = FormulaRange{std::max(left->lower, right->lower), std::max(left->upper, right->upper)};
+        } else if (op == "add") {
+            left = saturated_range(left->lower + right->lower, left->upper + right->upper);
+        } else if (op == "sub") {
+            const auto is_identity_add = [](const Json& expression, const Json& value) {
+                if (!expression.is_array() || expression.empty() || expression[0] != "add") return false;
+                bool found_value = false;
+                for (std::size_t i = 1; i < expression.size(); ++i) {
+                    if (expression[i] == value) {
+                        if (found_value) return false;
+                        found_value = true;
+                    } else if (!expression[i].is_number() || expression[i].get<double>() != 0) {
+                        return false;
+                    }
+                }
+                return found_value;
+            };
+            const auto has_nonnegative_offset = [](const Json& expression, const Json& value) {
+                if (!expression.is_array() || expression.empty() || expression[0] != "add") return false;
+                bool found_value = false;
+                for (std::size_t i = 1; i < expression.size(); ++i) {
+                    if (expression[i] == value) {
+                        if (found_value) return false;
+                        found_value = true;
+                    } else if (!expression[i].is_number() || expression[i].get<double>() < 0) {
+                        return false;
+                    }
+                }
+                return found_value;
+            };
+            if (same_formula(node[1], node[2]) || is_identity_add(node[2], node[1]) ||
+                is_identity_add(node[1], node[2]) ||
+                (left->integral && node[2].is_array() && node[2][0] == "floor" && node[1] == node[2][1]))
+                return FormulaRange::point(0);
+            auto lower = left->lower - right->upper;
+            auto upper = left->upper - right->lower;
+            if (has_nonnegative_offset(node[2], node[1])) upper = std::min(upper, 0.0);
+            if (has_nonnegative_offset(node[1], node[2])) lower = std::max(lower, 0.0);
+            const auto& [smaller, larger] = ordered_inputs;
+            if (!smaller.empty() && node[1] == smaller && node[2] == larger) upper = std::min(upper, 0.0);
+            if (!smaller.empty() && node[1] == larger && node[2] == smaller) lower = std::max(lower, 0.0);
+            left = saturated_range(lower, upper);
+        } else if (op == "mul") {
+            left = extrema(*left, *right, [](double a, double b) { return a * b; });
+        } else if (op == "div") {
+            if (right->lower == 0 && right->upper == 0) return std::nullopt;
+            if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(1);
+            if (left->lower == 0 && left->upper == 0) return FormulaRange::point(0);
+            // A divisor whose range reaches zero is not safely resolvable.
+            // Independent interval bounds can hide correlations (for example
+            // 2 * mass - (mass + mass)), so treating a sign-spanning range as
+            // merely unavailable could suppress a guaranteed division error.
+            if (right->lower <= 0 && right->upper >= 0) return std::nullopt;
+            left = extrema(*left, *right, [](double a, double b) { return a / b; });
+        }
+        if (!left) return std::nullopt;
+    }
+    return left;
 }
 } // namespace detail
 bool numerically_equal(double left, double right, const RulesSnapshot& rules) {

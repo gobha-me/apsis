@@ -288,42 +288,82 @@ int main() {
             "The independent non-F20 zero divisor remains an error");
   });
 
-  suite.run("a computed zero divisor fails beside an F20 numerator", [&] {
+  suite.run("swapping an unavailable operand and zero changes F10 to F20", [&] {
     auto data = active.data();
-    const auto pending_mass_division = Json::array({"div", "thrust", "mass"});
+    const auto mass_division = Json::array({"div", "thrust", "mass"});
     const auto zero = Json::array({"sub", "thrust", "thrust"});
-    const auto source = canonical_json(blank());
-    data["formulas"]["acceleration"] =
-        Json::array({"div", pending_mass_division, zero});
-    const auto changed = replacement(data, schema);
-    const auto report = perf(source, changed, schema);
-    rejected_formula(report);
-    const auto &item = finding(report, "formula_error");
-    const auto &details = item.at("details");
-    require(item.at("path") == "/formulas/acceleration" &&
+    const auto source = canonical_json(blank_blueprint(active));
+    const auto *output = "/performance/scenarios/current/acceleration";
+    data["formulas"]["acceleration"] = Json::array({"div", mass_division, zero});
+    const auto invalid = replacement(data, schema);
+    const auto rejected = perf(source, invalid, schema);
+    rejected_formula(rejected);
+    const auto &error = finding(rejected, "formula_error");
+    const auto &details = error.at("details");
+    require(error.at("path") == "/formulas/acceleration" &&
                 details.at("operator") == "div" &&
                 details.at("denominator") == 0 &&
-                details.at("outputPath") ==
-                    "/performance/scenarios/current/acceleration",
+                details.at("outputPath") == output,
             "The outer division reports the independently evaluated zero");
 
-    data["formulas"]["acceleration"] =
-        Json::array({"div", zero, pending_mass_division});
-    const auto pending_rules = replacement(data, schema);
-    const auto pending = perf(source, pending_rules, schema);
-    require(pending.at("data").is_object() &&
-                !pending.at("data").at("performance").contains("acceleration"),
-            "The swapped operands leave acceleration pending");
-    const auto &issues = pending.at("issues");
-    require(
-        std::any_of(issues.begin(), issues.end(),
-                    [](const Json &entry) {
-                      return entry.at("code") == "pending_F20" &&
-                             entry.at("path") ==
-                                 "/performance/scenarios/current/acceleration";
-                    }),
-        "The pending diagnostic identifies current acceleration");
+    data["formulas"]["acceleration"] = Json::array({"div", zero, mass_division});
+    const auto changed = replacement(data, schema);
+    const auto control = perf(wren, changed, schema);
+    near(control.at("data").at("performance").at("acceleration"), 0, active,
+         "The powered, positive-mass design computes the swapped formula");
+    const auto report = perf(source, changed, schema);
+    const auto &performance = report.at("data").at("performance");
+    const auto &current = performance.at("scenarios").at("current");
+    require(performance.at("acceleration") == "n/a" &&
+                current.at("acceleration") == "n/a",
+            "The swapped operands on a blank leave acceleration unavailable");
+    const auto &issues = report.at("issues");
+    require(std::any_of(issues.begin(), issues.end(), [&](const Json &entry) {
+              return entry.at("code") == "stat_unavailable" &&
+                     entry.at("severity") == "warning" &&
+                     entry.at("path") == output;
+            }),
+            "The resolved F20 warning identifies current acceleration");
   });
+
+  for (const auto &operand :
+       {Json::array({"div", 0, "mass"}),
+        Json::array({"mul", 0, Json::array({"div", 1, "mass"})})}) {
+    suite.run("F10 rejects the enclosing logarithm of " + operand.dump(), [&] {
+      auto data = active.data();
+      data["formulas"]["acceleration"] = Json::array({"ln", operand});
+      const auto changed = replacement(data, schema);
+      const auto source = canonical_json(blank_blueprint(changed));
+      const auto report = perf(source, changed, schema);
+      rejected_formula(report);
+      require(finding(report, "formula_error").at("details").at("outputPath") ==
+                  "/performance/scenarios/current/acceleration",
+              "Positive mass would still leave an invalid logarithm of zero");
+    });
+  }
+
+  struct InvalidDeltaV {
+    const char *name;
+    Json expression;
+  };
+  for (const auto &test : {
+           InvalidDeltaV{"a guaranteed zero divisor",
+                         Json::array({"div", 1, Json::array({"mul", "exhaustVelocity", 0})})},
+           InvalidDeltaV{"a nonpositive logarithm operand",
+                         Json::array({"ln", Json::array({"min", 0, "exhaustVelocity"})})},
+       }) {
+    suite.run(std::string("F10 rejects ") + test.name +
+                  " with unavailable exhaust velocity", [&] {
+      auto data = active.data();
+      data["formulas"]["deltaV"] = test.expression;
+      const auto changed = replacement(data, schema);
+      const auto report = perf(fixture("wayfarer-anchorage"), changed, schema);
+      rejected_formula(report);
+      require(finding(report, "formula_error").at("details").at("outputPath") ==
+                  "/performance/sublight/deltaV",
+              "Finite exhaust velocity would still leave deltaV invalid");
+    });
+  }
 
   suite.run(
       "parent load overrides preserve carried craft loads and diagnostics",

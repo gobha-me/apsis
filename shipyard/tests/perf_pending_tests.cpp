@@ -13,51 +13,47 @@ bool has_issue(const Json &report, std::string_view code) {
                      [&](const Json &item) { return item.at("code") == code; });
 }
 
-const Json &pending_at(const Json &report, std::string_view path) {
+const Json &formula_error_at(const Json &report, std::string_view path,
+                            std::string_view output) {
+  require(report.at("status") == "FAIL" && report.at("pass") == false &&
+              report.at("data").is_null(),
+          "Invalid arithmetic must reject calculation with null data");
+  for (const auto &entry : report.at("issues")) {
+    if (entry.at("code") == "formula_error" && entry.at("path") == path &&
+        entry.at("severity") == "error" &&
+        entry.at("details").at("outputPath") == output)
+      return entry;
+  }
+  throw std::runtime_error("Missing formula_error at " + std::string(path) +
+                           ": " + report.at("issues").dump());
+}
+
+const Json &unavailable_at(const Json &report, std::string_view path) {
   for (const auto &item : report.at("issues")) {
-    if (item.at("code") == "pending_F20" && item.at("path") == path) {
+    if (item.at("code") == "stat_unavailable" && item.at("path") == path) {
       require(
           item.at("severity") == "warning" &&
               !item.at("message").get<std::string>().empty() &&
               item.at("details").at("finding") == "F20" &&
               !item.at("details").at("evaluations").empty(),
-          "An F20 omission needs a structured, nonblocking pending issue: " +
+          "An unavailable stat needs a structured, nonblocking resolved issue: " +
               std::string(path));
+      require(std::count_if(report.at("issues").begin(), report.at("issues").end(),
+                            [&](const Json &entry) {
+        return entry.at("code") == "stat_unavailable" && entry.at("path") == path;
+      }) == 1, "Each unavailable output has exactly one diagnostic");
+      std::set<std::string> evaluations;
+      for (const auto &entry : item.at("details").at("evaluations"))
+        require(evaluations.insert(entry.dump()).second,
+                "Ordinary unavailable output evaluation identities are unique");
       return item;
     }
   }
-  throw std::runtime_error("Missing pending_F20 at " + std::string(path) +
+  throw std::runtime_error("Missing stat_unavailable at " + std::string(path) +
                            ": " + report.at("issues").dump());
 }
 
-void import_identities(const Json &report, bool zero_mass) {
-  // DESIGN names both the undefined logarithm and its zero endMass operand.
-  // These are pending cases, not permission to choose their eventual values.
-  const auto &pending = pending_at(report, "/blueprint");
-  require(pending.at("details").at("issue") == 51,
-          "The importer pending report must identify issue #51");
-  std::set<std::string> actual;
-  for (const auto &evaluation : pending.at("details").at("evaluations")) {
-    const auto identity = evaluation.at("formula").get<std::string>() + "/" +
-                          evaluation.at("operand").get<std::string>() + "/" +
-                          evaluation.value("scenario", std::string());
-    require(actual.insert(identity).second,
-            "The excluded evaluation must not be duplicated: " + identity);
-  }
-  std::set<std::string> expected{"burnSeconds/burnRate/full",
-                                 "burnSeconds/burnRate/current",
-                                 "exhaustVelocity/burnRate/"};
-  if (zero_mass) {
-    for (const auto *identity :
-         {"acceleration/mass/", "range/mass/", "deltaV/endMass/",
-          "deltaV/ln(0)/", "fuelToDryMassRatio/dryMass/"})
-      expected.insert(identity);
-  }
-  require(actual == expected,
-          "Pending identities must match every applicable DESIGN F20 case");
-}
-
-void no_excluded_keys(const Json &value, bool zero_mass) {
+void unavailable_values(const Json &value, bool zero_mass) {
   std::set<std::string> excluded{"burnSeconds", "fullBurnSeconds",
                                  "currentBurnSeconds", "exhaustVelocity",
                                  "deltaV"};
@@ -68,32 +64,29 @@ void no_excluded_keys(const Json &value, bool zero_mass) {
   }
   if (value.is_object()) {
     for (const auto &[key, child] : value.items()) {
-      require(!excluded.contains(key),
-              "Excluded metrics must be absent, including null, numeric or "
-              "string stand-ins: " +
-                  key);
-      no_excluded_keys(child, zero_mass);
+      if (excluded.contains(key))
+        require(child == "n/a", "Undefined metrics use exact n/a: " + key);
+      unavailable_values(child, zero_mass);
     }
   } else if (value.is_array()) {
     for (const auto &child : value)
-      no_excluded_keys(child, zero_mass);
+      unavailable_values(child, zero_mass);
   }
 }
 
-void output_pending(const Json &report, const std::string &path,
+void output_unavailable(const Json &report, const std::string &path,
                     std::string_view formula) {
-  const auto &pending = pending_at(report, path);
-  require(!report.at("data")
-               .at("performance")
-               .contains(Json::json_pointer(
-                   path.substr(std::string("/performance").size()))),
-          "The pending output path must name an omitted metric: " + path);
-  for (const auto &evaluation : pending.at("details").at("evaluations")) {
+  const auto &issue = unavailable_at(report, path);
+  const Json::json_pointer metric_path(
+      path.substr(std::string("/performance").size()));
+  require(report.at("data").at("performance").at(metric_path) == "n/a",
+          "The unavailable output path must contain exact n/a: " + path);
+  for (const auto &evaluation : issue.at("details").at("evaluations")) {
     require(evaluation.at("formula") == formula &&
                 evaluation.at("formulaPath")
                     .get<std::string>()
                     .starts_with("/formulas/" + std::string(formula)),
-            "A pending formula must identify its active rules path: " + path);
+            "An unavailable formula must identify its active rules path: " + path);
   }
 }
 
@@ -103,27 +96,23 @@ void check_f20(const Json &report, bool zero_mass) {
   require(!has_issue(report, "formula_error") &&
               !has_issue(report, "nonfinite_total") &&
               !has_issue(report, "nonfinite_performance"),
-          "Pending F20 must not become a formula/nonfinite rejection");
-  require(std::none_of(report.at("issues").begin(), report.at("issues").end(),
-                       [](const Json &item) {
-                         return item.at("code") == "pending_F20" &&
-                                item.at("path") == "/blueprint";
-                       }),
-          "Perf replaces provisional F20 with output-specific diagnostics");
+          "Unavailable stats must remain nonblocking");
+  require(!has_issue(report, "pending_F20"),
+          "Resolved stats must not retain speculative importer pending metadata");
   const auto &data = report.at("data");
   const auto &performance = data.at("performance");
   require(performance == data.at("definition").at("derived").at("performance"),
-          "The definition and top-level performance must share omissions");
-  no_excluded_keys(performance, zero_mass);
-  no_excluded_keys(data.at("definition").at("derived"), zero_mass);
-  output_pending(report, "/performance/sublight/fullBurnSeconds",
+          "The definition and top-level performance must share unavailable values");
+  unavailable_values(performance, zero_mass);
+  unavailable_values(data.at("definition").at("derived"), zero_mass);
+  output_unavailable(report, "/performance/sublight/fullBurnSeconds",
                  "burnSeconds");
-  output_pending(report, "/performance/sublight/currentBurnSeconds",
+  output_unavailable(report, "/performance/sublight/currentBurnSeconds",
                  "burnSeconds");
-  output_pending(report, "/performance/sublight/exhaustVelocity",
+  output_unavailable(report, "/performance/sublight/exhaustVelocity",
                  "exhaustVelocity");
-  output_pending(report, "/performance/sublight/deltaV", "deltaV");
-  const auto &delta = pending_at(report, "/performance/sublight/deltaV");
+  output_unavailable(report, "/performance/sublight/deltaV", "deltaV");
+  const auto &delta = unavailable_at(report, "/performance/sublight/deltaV");
   require(
       std::any_of(delta.at("details").at("evaluations").begin(),
                   delta.at("details").at("evaluations").end(),
@@ -131,16 +120,20 @@ void check_f20(const Json &report, bool zero_mass) {
                     return evaluation.value("dependency", std::string()) ==
                            "exhaustVelocity";
                   }),
-      "Omitted deltaV must identify its excluded exhaustVelocity dependency");
+      "Unavailable deltaV must identify its unavailable exhaustVelocity dependency");
   if (zero_mass) {
+    for (const auto *key : {"acceleration", "range", "fuelToDryMassRatio",
+                            "accelerationRating"})
+      require(performance.at(key) == "n/a",
+              "Every unavailable summary uses exact n/a: " + std::string(key));
     for (const auto *scenario : {"current", "empty", "half", "full"}) {
       const auto path = "/performance/scenarios/" + std::string(scenario);
       require(performance.at("scenarios").at(scenario).at("mass") == 0,
-              "A public blank design must actually have zero scenario mass");
-      output_pending(report, path + "/acceleration", "acceleration");
-      output_pending(report, path + "/range", "range");
+              "A zero-mass design has zero mass in every scenario");
+      output_unavailable(report, path + "/acceleration", "acceleration");
+      output_unavailable(report, path + "/range", "range");
     }
-    output_pending(report, "/performance/fuelToDryMassRatio",
+    output_unavailable(report, "/performance/fuelToDryMassRatio",
                    "fuelToDryMassRatio");
   }
 }
@@ -202,9 +195,13 @@ int main() {
           const auto source = canonical_json(blueprint);
           const auto imported = import_definition(source, active, schema);
           require(imported.ok(), "A public blank must import normally");
-          import_identities(Json{{"issues", imported.issues}}, true);
           const auto report = perf(source, active, schema);
           check_f20(report, true);
+          const auto &underpowered =
+              report.at("data").at("performance").at("underpowered");
+          require(station ? underpowered == false : underpowered == "n/a",
+                  "A blank station is never underpowered and a blank ship "
+                  "needs acceleration to decide");
           require(report.at("data").at("structuralPass") == false &&
                       has_issue(report, "required_system"),
                   "Blank structure remains inspectable without inventing "
@@ -215,6 +212,107 @@ int main() {
                 "The public blank default must be a ship");
       });
 
+  suite.run("Wayfarer checks the divisor when exhaust velocity is unavailable", [&] {
+    const auto imported = import_definition(
+        read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"),
+        active, schema);
+    require(imported.ok(), "Wayfarer must import normally");
+    auto changed = active.data();
+    changed["formulas"]["deltaV"] = Json::array({"div", "exhaustVelocity", 0});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A well-shaped deltaV division must load as rules");
+    const auto report =
+        perf(canonical_json(imported.value->definition.at("blueprint")),
+             *loaded.value, schema);
+    require(report.at("status") == "FAIL" && report.at("pass") == false &&
+                report.at("data").is_null(),
+            "The known zero divisor rejects Wayfarer calculation");
+    const auto &issues = report.at("issues");
+    require(std::any_of(issues.begin(), issues.end(), [](const Json &entry) {
+              if (entry.at("code") != "formula_error" ||
+                  entry.at("path") != "/formulas/deltaV")
+                return false;
+              const auto &details = entry.at("details");
+              return entry.at("severity") == "error" &&
+                     !entry.at("message").get<std::string>().empty() &&
+                     details.at("operator") == "div" &&
+                     details.at("denominator") == 0 &&
+                     details.at("outputPath") == "/performance/sublight/deltaV";
+            }),
+            "F10 reports the deltaV division by zero at its formula and output");
+
+    changed["formulas"]["deltaV"] = Json::array({"div", 0, "exhaustVelocity"});
+    const auto reversed = load_rules(canonical_json(changed), schema);
+    require(reversed.ok(), "A well-shaped deltaV division must load as rules");
+    check_f20(perf(canonical_json(imported.value->definition.at("blueprint")),
+                   *reversed.value, schema), false);
+  });
+
+  for (const auto *op : {"add", "mul"}) {
+    suite.run(std::string("Wayfarer rejects overflow in deltaV ") + op +
+                  " before unavailable exhaust velocity", [&] {
+      const auto imported = import_definition(
+          read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"),
+          active, schema);
+      require(imported.ok(), "Wayfarer must import normally");
+      auto changed = active.data();
+      changed["formulas"]["deltaV"] =
+          Json::array({op, 1e308, 1e308, "exhaustVelocity"});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Finite operands must load as real rules");
+      const auto report =
+          perf(canonical_json(imported.value->definition.at("blueprint")),
+               *loaded.value, schema);
+      const auto &error = formula_error_at(
+          report, "/formulas/deltaV", "/performance/sublight/deltaV");
+      require(error.at("message") == "Formula intermediate result is not finite.",
+              "F10 identifies the independently overflowing prefix");
+    });
+
+    suite.run(std::string("blank acceleration rejects overflow in ") + op +
+                  " before a zero-mass division", [&] {
+      auto changed = active.data();
+      changed["formulas"]["acceleration"] =
+          Json::array({op, 1e308, 1e308, Json::array({"div", "thrust", "mass"})});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Finite operands must load as real rules");
+      const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                               *loaded.value, schema);
+      formula_error_at(report, "/formulas/acceleration",
+                       "/performance/scenarios/current/acceleration");
+    });
+  }
+
+  suite.run("F10 rejects unavoidable overflow after a zero-mass operand", [&] {
+    auto changed = active.data();
+    const auto factor =
+        Json::array({"max", 1, Json::array({"div", 1, "mass"})});
+    auto &acceleration = changed["formulas"]["acceleration"];
+    acceleration = Json::array({"mul", factor, 4, 2});
+    const auto finite = load_rules(canonical_json(changed), schema);
+    require(finite.ok(), "The finite multiplication must load as rules");
+
+    const auto blank = canonical_json(blank_blueprint(*finite.value));
+    const auto wren = read("fixtures/v3/apsis-wren-definition-v3.json");
+    const auto computed = perf(wren, *finite.value, schema);
+    require(computed.at("pass") == true &&
+                computed.at("data").at("performance").at("acceleration") == 8,
+            "Wren's positive mass leaves a finite product");
+    constexpr auto output = "/performance/scenarios/current/acceleration";
+    output_unavailable(perf(blank, *finite.value, schema), output,
+                       "acceleration");
+
+    // Once the inner division computes, max guarantees a factor of at least
+    // one. The product still exceeds the finite double range.
+    acceleration[2] = 1e308;
+    const auto overflowing = load_rules(canonical_json(changed), schema);
+    require(overflowing.ok(), "Finite factors must load as rules");
+    for (const auto &source : {wren, blank}) {
+      const auto rejected = perf(source, *overflowing.value, schema);
+      formula_error_at(rejected, "/formulas/acceleration", output);
+    }
+  });
+
   suite.run(
       "Wayfarer engine-less station preserves valid structure and F20", [&] {
         // Ordinary import accepts the historical source; perf must derive
@@ -223,7 +321,6 @@ int main() {
             read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"),
             active, schema);
         require(imported.ok(), "Wayfarer must import normally");
-        import_identities(Json{{"issues", imported.issues}}, false);
         const auto report =
             perf(canonical_json(imported.value->definition.at("blueprint")),
                  active, schema);
@@ -241,7 +338,7 @@ int main() {
       });
 
   suite.run(
-      "engine-less positive-mass ship and station omit only undefined metrics",
+      "engine-less positive-mass ship and station mark only undefined metrics n/a",
       [&] {
         for (const auto type : {BlankType::ship, BlankType::station}) {
           auto blueprint = blank_blueprint(active, type);
@@ -249,7 +346,6 @@ int main() {
           const auto source = canonical_json(blueprint);
           const auto imported = import_definition(source, active, schema);
           require(imported.ok(), "The engine-less design must import normally");
-          import_identities(Json{{"issues", imported.issues}}, false);
           const auto report = perf(source, active, schema);
           check_f20(report, false);
           const auto &performance = report.at("data").at("performance");
@@ -260,10 +356,12 @@ int main() {
                       has_issue(report, "required_system"),
                   "Engine-less nonblank designs retain legitimate zeros "
                   "and ordinary structural faults");
+          require(performance.at("underpowered") == (type == BlankType::ship),
+                  "Known weak acceleration makes only the ship underpowered");
         }
       });
 
-  suite.run("computed station metrics do not carry provisional F20", [&] {
+  suite.run("computed station metrics have no F20 diagnostics", [&] {
     const auto source =
         read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json");
     auto changed = active.data();
@@ -275,8 +373,13 @@ int main() {
 
     const auto imported = import_definition(source, *loaded.value, schema);
     require(imported.ok(), "Wayfarer must import under the custom rules");
-    import_identities(Json{{"issues", imported.issues}}, false);
-    import_identities(validate(source, *loaded.value, schema), false);
+    const Json import_report = {{"issues", imported.issues}};
+    const auto validation = validate(source, *loaded.value, schema);
+    for (const auto *phase : {&import_report, &validation}) {
+      require(!has_issue(*phase, "pending_F20") &&
+                  !has_issue(*phase, "stat_unavailable"),
+              "Import and structural validation leave F20 to performance");
+    }
 
     const auto report = perf(source, *loaded.value, schema);
     require(report.at("pass") == true, "Wayfarer must remain accepted");
@@ -286,7 +389,8 @@ int main() {
             sublight.at("currentBurnSeconds") == 1 &&
             sublight.at("exhaustVelocity") == 2 && sublight.at("deltaV") == 3,
         "Accepted constants produce all four engine-less outputs");
-    require(!has_issue(report, "pending_F20"),
+    require(!has_issue(report, "pending_F20") &&
+                !has_issue(report, "stat_unavailable"),
             "Perf has no F20 issue when all the outputs were evaluated");
   });
 
@@ -323,11 +427,11 @@ int main() {
         });
   }
 
-  suite.run("blank deltaV logarithm at zero stays explicitly pending F20", [&] {
+  suite.run("data-zero deltaV logarithm uses n/a", [&] {
     auto changed = active.data();
     // Exercise the logarithm independently of the usual endMass division,
     // whose failure prevents the enclosing logarithm from being evaluated.
-    changed["formulas"]["deltaV"] = Json::array({"ln", 0});
+    changed["formulas"]["deltaV"] = Json::array({"ln", "startMass"});
     const auto loaded = load_rules(canonical_json(changed), schema);
     require(loaded.ok(), "A well-formed ln expression must load as rules");
     for (const auto type : {BlankType::ship, BlankType::station}) {
@@ -337,18 +441,551 @@ int main() {
       require(!report.at("data").is_null() &&
                   !has_issue(report, "formula_error"),
               "The exact blank ln(0) exclusion must not reject calculation");
-      output_pending(report, "/performance/sublight/deltaV", "deltaV");
+      output_unavailable(report, "/performance/sublight/deltaV", "deltaV");
       const auto &evaluations =
-          pending_at(report, "/performance/sublight/deltaV")
+          unavailable_at(report, "/performance/sublight/deltaV")
               .at("details")
               .at("evaluations");
       require(evaluations.size() == 1 &&
                   evaluations[0].at("operator") == "ln" &&
                   evaluations[0].at("operand") == 0,
-              "The pending report must identify the excluded zero logarithm");
-      no_excluded_keys(report.at("data").at("performance"), true);
-      no_excluded_keys(report.at("data").at("definition").at("derived"), true);
+              "The unavailable stat must identify the data-zero logarithm");
+      unavailable_values(report.at("data").at("performance"), true);
+      unavailable_values(report.at("data").at("definition").at("derived"), true);
     }
+  });
+
+  suite.run("wrapped zero design mass leaves acceleration unavailable", [&] {
+    auto changed = active.data();
+    changed["formulas"]["acceleration"] =
+        Json::array({"div", "thrust", Json::array({"add", "mass", 0})});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A wrapped-mass division must load as real rules");
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    check_f20(report, true);
+  });
+
+  suite.run("a stock engine makes the narrow burn-rate window computable", [&] {
+    auto changed = active.data();
+    const auto divisor = Json::array(
+        {"max", 0, Json::array(
+                       {"min", "burnRate", Json::array({"sub", 0.01, "burnRate"})})});
+    changed["formulas"]["burnSeconds"] = Json::array({"div", "fuel", divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The burn-rate expression must load as real rules");
+
+    const auto control = perf(read("fixtures/v3/apsis-skiff-definition-v3.json"),
+                              *loaded.value, schema);
+    const auto &sublight = control.at("data").at("performance").at("sublight");
+    require(numerically_equal(sublight.at("burnRate").get<double>(), 0.001,
+                              *loaded.value) &&
+                numerically_equal(sublight.at("fullBurnSeconds").get<double>(),
+                                  500, *loaded.value),
+            "Skiff's compact engine and 0.5 t of fuel give a 500 s burn");
+
+    for (const auto &source :
+         {canonical_json(blank_blueprint(*loaded.value)),
+          read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json")}) {
+      const auto report = perf(source, *loaded.value, schema);
+      output_unavailable(report, "/performance/sublight/fullBurnSeconds",
+                         "burnSeconds");
+      output_unavailable(report, "/performance/sublight/currentBurnSeconds",
+                         "burnSeconds");
+      require(!has_issue(report, "formula_error"),
+              "A design without engines has unavailable burn times");
+    }
+  });
+
+  suite.run("a burn-rate divisor beyond the stock input bounds remains F10", [&] {
+    auto changed = active.data();
+    // Even one stock engine per grid cell across all five decks gives at most
+    // 26 * 24 * 5 * 0.004 = 12.48 t/s, below the threshold of 99 t/s.
+    const auto divisor =
+        Json::array({"max", 0, Json::array({"sub", "burnRate", 99})});
+    changed["formulas"]["burnSeconds"] = Json::array({"div", "fuel", divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The burn-rate expression must reach evaluation");
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    const auto &error = formula_error_at(
+        report, "/formulas/burnSeconds", "/performance/sublight/fullBurnSeconds");
+    require(error.at("details").at("denominator") == 0,
+            "The divisor is zero throughout the stock burn-rate domain");
+  });
+
+  suite.run("combined component mass makes the acceleration divisor computable", [&] {
+    auto changed = active.data();
+    changed["formulas"]["structureMass"] = 0;
+    const auto divisor = Json::array({"max", 0, Json::array({"sub", "mass", 90})});
+    changed["formulas"]["acceleration"] = Json::array({"div", 1, divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Component-only mass rules must load");
+
+    const auto control = perf(
+        read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"),
+        *loaded.value, schema);
+    const auto &performance = control.at("data").at("performance");
+    const auto mass = performance.at("currentMass").get<double>();
+    require(numerically_equal(performance.at("dryMass").get<double>(), 94.1,
+                              *loaded.value) &&
+                mass > 90 &&
+                numerically_equal(performance.at("acceleration").get<double>(),
+                                  1 / (mass - 90), *loaded.value),
+            "Wayfarer's combined parts give enough mass for valid acceleration");
+
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    output_unavailable(report, "/performance/scenarios/current/acceleration",
+                       "acceleration");
+    require(report.at("data").at("performance").at("acceleration") == "n/a" &&
+                !has_issue(report, "formula_error"),
+            "The same active formula leaves acceleration unavailable on a blank");
+  });
+
+  struct BoundedDesign {
+    double lower_mass;
+    double upper_mass;
+    double mass;
+    double acceleration;
+    const char *part;
+  };
+  for (const auto &design : {BoundedDesign{0.15, 0.5, 0.30, 1.0 / 0.15, nullptr},
+                             BoundedDesign{2.29, 2.31, 2.30, 100, "microReactor"}}) {
+    suite.run(design.part ? "two floors and a reactor resolve a bounded acceleration divisor"
+                          : "two floors resolve a bounded acceleration divisor", [&] {
+      auto changed = active.data();
+      const auto divisor = Json::array(
+          {"max", 0,
+           Json::array({"min", Json::array({"sub", "mass", design.lower_mass}),
+                        Json::array({"sub", design.upper_mass, "mass"})})});
+      changed["formulas"]["acceleration"] = Json::array({"div", 1, divisor});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "The bounded divisor must load as real rules");
+      auto blueprint = blank_blueprint(*loaded.value);
+      check_f20(perf(canonical_json(blueprint), *loaded.value, schema), true);
+
+      auto &deck = blueprint["decks"][0];
+      deck["floors"]["0,0"] = true;
+      deck["floors"]["1,0"] = true;
+      if (design.part) {
+        deck["modules"].push_back(
+            {{"id", 1}, {"type", design.part}, {"x", 0}, {"y", 0}, {"r", 0}});
+        blueprint["nextId"] = 2;
+      }
+      const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+      const auto &performance = control.at("data").at("performance");
+      require(performance.at("currentMass") == design.mass &&
+                  numerically_equal(performance.at("acceleration").get<double>(),
+                                    design.acceleration, *loaded.value),
+              "The design puts the mass inside the interval with a valid divisor");
+    });
+  }
+
+  constexpr int grid_side = 100;
+  constexpr int floor_capacity = grid_side * grid_side;
+  for (const int resolving_count : {5'000, floor_capacity, floor_capacity + 1}) {
+    suite.run("custom grid with acceleration defined at floor count " +
+                  std::to_string(resolving_count),
+              [&] {
+      auto changed = active.data();
+      changed["grid"] = {{"w", grid_side}, {"h", grid_side}};
+      changed["limits"]["maxDecks"] = 1;
+      auto &formulas = changed["formulas"];
+      // Only the floor count determines mass, so a fitted part or a load
+      // cannot supply a second witness. The divisor is 1 at exactly one count.
+      formulas["structureMass"] = "floorCount";
+      formulas["dryMass"] = "structureMass";
+      formulas["loadedMass"] = "dryMass";
+      const auto divisor = Json::array(
+          {"max", 0,
+           Json::array({"min", Json::array({"sub", "mass", resolving_count - 1}),
+                        Json::array({"sub", resolving_count + 1, "mass"})})});
+      formulas["acceleration"] = Json::array({"div", 1, divisor});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "The custom grid and mass formulas must load");
+
+      auto blueprint = blank_blueprint(*loaded.value);
+      const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+      if (resolving_count > floor_capacity) {
+        const auto &error = formula_error_at(
+            report, "/formulas/acceleration",
+            "/performance/scenarios/current/acceleration");
+        require(error.at("details").at("denominator") == 0 &&
+                    !has_issue(report, "stat_unavailable"),
+                "A witness outside the rules' grid capacity keeps the formula invalid");
+        return;
+      }
+
+      check_f20(report, true);
+      auto &floors = blueprint["decks"][0]["floors"];
+      for (int i = 0; i < resolving_count; ++i) {
+        floors[std::to_string(i % grid_side) + "," +
+               std::to_string(i / grid_side)] = true;
+      }
+      const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+      const auto &performance = control.at("data").at("performance");
+      require(performance.at("currentMass") == resolving_count &&
+                  performance.at("acceleration") == 1 &&
+                  !has_issue(control, "formula_error"),
+              "The populated blueprint reaches the sole computable floor count");
+    });
+  }
+
+  suite.run("zero design mass leaves an acceleration logarithm unavailable", [&] {
+    auto changed = active.data();
+    changed["formulas"]["acceleration"] =
+        Json::array({"div", "thrust", Json::array({"ln", "mass"})});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "An acceleration logarithm must load as real rules");
+    auto blueprint = blank_blueprint(*loaded.value);
+    const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+    check_f20(report, true);
+    const auto &evaluations =
+        unavailable_at(report, "/performance/scenarios/current/acceleration")
+            .at("details")
+            .at("evaluations");
+    require(evaluations.size() == 1 &&
+                evaluations[0].at("formulaPath") == "/formulas/acceleration/2" &&
+                evaluations[0].at("operator") == "ln" &&
+                evaluations[0].at("operand") == 0,
+            "The unavailable stat must identify the zero-mass logarithm");
+
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+    const auto &performance = control.at("data").at("performance");
+    require(performance.at("currentMass") == 0.15 &&
+                performance.at("acceleration") == 0,
+            "One floor permits the logarithm and numeric zero acceleration");
+  });
+
+  suite.run("a divisor that always overflows the quotient remains F10", [&] {
+    auto changed = active.data();
+    changed["formulas"]["acceleration"] =
+        Json::array({"div", 1e308, Json::array({"min", "mass", 0.25})});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The acceleration division must load as real rules");
+    auto blueprint = blank_blueprint(*loaded.value);
+    const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+    const auto &error = formula_error_at(
+        report, "/formulas/acceleration",
+        "/performance/scenarios/current/acceleration");
+    require(error.at("details").at("operator") == "div" &&
+                error.at("details").at("denominator") == 0,
+            "The blank must retain the structured division-by-zero diagnostic");
+
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+    const auto &overflow = formula_error_at(
+        control, "/formulas/acceleration",
+        "/performance/scenarios/current/acceleration");
+    require(overflow.at("message") == "Formula result is not finite.",
+            "One floor yields a nonzero divisor and an overflowing quotient");
+  });
+
+  suite.run("floor mass cannot resolve a constant zero loaded mass", [&] {
+    auto changed = active.data();
+    changed["formulas"]["loadedMass"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A constant loaded mass must load as real rules");
+    const auto check = [&](const Json &blueprint) {
+      const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+      const auto &error = formula_error_at(
+          report, "/formulas/acceleration",
+          "/performance/scenarios/current/acceleration");
+      require(error.at("details").at("denominator") == 0,
+              "Zero loaded mass must retain the division-by-zero diagnostic");
+    };
+    auto blueprint = blank_blueprint(*loaded.value);
+    check(blueprint);
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    check(blueprint);
+  });
+
+  suite.run("zero start mass leaves deltaV unavailable", [&] {
+    auto changed = active.data();
+    changed["formulas"]["deltaV"] = Json::array({"div", 1, "startMass"});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A start-mass division must load as real rules");
+    auto blueprint = blank_blueprint(*loaded.value);
+    const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+    require(report.at("data").is_object() && !has_issue(report, "formula_error"),
+            "Zero start mass keeps the calculated data and marks deltaV n/a");
+    output_unavailable(report, "/performance/sublight/deltaV", "deltaV");
+
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+    require(control.at("data").at("performance").at("sublight").at("deltaV")
+                    .get<double>() > 0,
+            "A floor supplies positive start mass and allows deltaV calculation");
+  });
+
+  suite.run("deltaV records both unavailable exhaust velocity and zero end mass", [&] {
+    auto changed = active.data();
+    changed["formulas"]["deltaV"] =
+        Json::array({"div", "exhaustVelocity", "endMass"});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A composed deltaV division must load as real rules");
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    check_f20(report, true);
+    const auto &evaluations =
+        unavailable_at(report, "/performance/sublight/deltaV")
+            .at("details")
+            .at("evaluations");
+    require(evaluations.size() == 2 &&
+                std::any_of(evaluations.begin(), evaluations.end(),
+                            [](const Json &evaluation) {
+                              return evaluation.at("formulaPath") ==
+                                         "/formulas/deltaV/1" &&
+                                     evaluation.value("dependency", std::string()) ==
+                                         "exhaustVelocity";
+                            }) &&
+                std::any_of(evaluations.begin(), evaluations.end(),
+                            [](const Json &evaluation) {
+                              return evaluation.at("formulaPath") == "/formulas/deltaV" &&
+                                     evaluation.at("operator") == "div" &&
+                                     evaluation.at("denominator") == 0;
+                            }),
+            "DeltaV must report the dependency and the actual zero divisor");
+  });
+
+  suite.run("a second zero of the divisor keeps zero-mass acceleration unavailable",
+            [&] {
+    auto changed = active.data();
+    const auto divisor =
+        Json::array({"mul", "mass", Json::array({"sub", "mass", 1})});
+    changed["formulas"]["acceleration"] = Json::array({"div", "thrust", divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The acceleration expression must load as real rules");
+    auto blueprint = blank_blueprint(*loaded.value);
+    check_f20(perf(canonical_json(blueprint), *loaded.value, schema), true);
+
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    const auto control = perf(canonical_json(blueprint), *loaded.value, schema);
+    require(control.at("data").at("performance").at("acceleration") == 0,
+            "The one-floor design has a nonzero divisor and numeric zero acceleration");
+  });
+
+  suite.run("a deltaV divisor that is always zero for physical masses remains F10", [&] {
+    auto changed = active.data();
+    const auto divisor =
+        Json::array({"max", 0, Json::array({"sub", "endMass", "startMass"})});
+    changed["formulas"]["deltaV"] = Json::array({"div", 1, divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "The deltaV expression must load as real rules");
+    const auto check = [&](const Json &blueprint) {
+      const auto report = perf(canonical_json(blueprint), *loaded.value, schema);
+      const auto &error = formula_error_at(
+          report, "/formulas/deltaV", "/performance/sublight/deltaV");
+      require(error.at("details").at("operator") == "div" &&
+                  error.at("details").at("denominator") == 0,
+              "F10 identifies the zero divisor for physical start and end masses");
+    };
+    auto blueprint = blank_blueprint(*loaded.value);
+    check(blueprint);
+    blueprint["decks"][0]["floors"]["0,0"] = true;
+    check(blueprint);
+  });
+
+  suite.run("a divisor that is zero at the active mass precision remains F10", [&] {
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    const auto divisor = Json::array({"sub", "mass", Json::array({"floor", "mass"})});
+    changed["formulas"]["acceleration"] = Json::array({"div", 1, divisor});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Whole-unit mass precision must load as real rules");
+    const auto report = perf(canonical_json(blank_blueprint(*loaded.value)),
+                             *loaded.value, schema);
+    formula_error_at(report, "/formulas/acceleration",
+                     "/performance/scenarios/current/acceleration");
+  });
+
+  suite.run("zero end mass leaves deltaV unavailable at positive start mass", [&] {
+    auto changed = active.data();
+    changed["formulas"]["loadedMass"] = "sublightFuelMass";
+    changed["formulas"]["deltaV"] = Json::array({"ln", "endMass"});
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Loaded mass defined by fuel must load as real rules");
+    const auto imported = import_definition(
+        read("fixtures/v3/apsis-wren-definition-v3.json"), active, schema);
+    require(imported.ok(), "Wren must import with its original rules");
+    const auto blueprint = canonical_json(imported.value->definition.at("blueprint"));
+    const auto report = perf(blueprint, *loaded.value, schema);
+    output_unavailable(report, "/performance/sublight/deltaV", "deltaV");
+    const auto &performance = report.at("data").at("performance");
+    require(performance.at("currentMass").get<double>() > 0 &&
+                performance.at("currentMass") == performance.at("sublightFuelMass"),
+            "All of the positive start mass must be fuel");
+
+    const auto divisor =
+        Json::array({"max", 0, Json::array({"sub", "endMass", "startMass"})});
+    changed["formulas"]["deltaV"] = Json::array({"ln", divisor});
+    const auto invalid = load_rules(canonical_json(changed), schema);
+    require(invalid.ok(), "The zero logarithm must reach F10 evaluation");
+    formula_error_at(perf(blueprint, *invalid.value, schema), "/formulas/deltaV",
+                     "/performance/sublight/deltaV");
+  });
+
+  struct ScenarioLoad {
+    const char *mass_input;
+    LoadFractions empty;
+    LoadFractions half;
+    double half_mass;
+  };
+  for (const auto &load : {
+           ScenarioLoad{"sublightFuelMass", {.sublightFuel = 0},
+                        {.sublightFuel = 0.5}, 2},
+           ScenarioLoad{"cargoMass", {.cargo = 0}, {.cargo = 0.5}, 10},
+       }) {
+    suite.run(std::string("Wren keeps zero-mass scenarios with ") +
+                  load.mass_input + " as loaded mass", [&] {
+      auto changed = active.data();
+      changed["formulas"]["loadedMass"] = load.mass_input;
+      changed["formulas"]["deltaV"] = 0;
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Load-dependent mass rules must load");
+      const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+
+      const auto control = perf(source, *loaded.value, schema, load.half);
+      const auto &positive = control.at("data").at("performance");
+      require(control.at("pass") == true &&
+                  positive.at("currentMass") == load.half_mass &&
+                  numerically_equal(positive.at("acceleration").get<double>(),
+                                    240 / load.half_mass, *loaded.value),
+              "A positive override gives Wren computable current acceleration");
+
+      const auto report = perf(source, *loaded.value, schema, load.empty);
+      require(report.at("pass") == true && !has_issue(report, "formula_error"),
+              "An unloaded Wren retains calculated performance");
+      const auto &performance = report.at("data").at("performance");
+      require(performance.at("currentMass") == 0 &&
+                  performance.at("acceleration") == "n/a" &&
+                  performance.at("range") == "n/a",
+              "The current summaries preserve zero mass and unavailable stats");
+      const auto &scenarios = performance.at("scenarios");
+      for (const std::string name : {"current", "empty"}) {
+        require(scenarios.at(name).at("mass") == 0,
+                "The unloaded scenario retains numeric zero mass");
+        const auto path = "/performance/scenarios/" + name;
+        output_unavailable(report, path + "/acceleration", "acceleration");
+        output_unavailable(report, path + "/range", "range");
+      }
+      for (const auto *name : {"half", "full"}) {
+        const auto &scenario = scenarios.at(name);
+        const auto mass = scenario.at("mass").get<double>();
+        require(mass == load.half_mass * (std::string_view(name) == "full" ? 2 : 1) &&
+                    numerically_equal(scenario.at("acceleration").get<double>(),
+                                      240 / mass, *loaded.value) &&
+                    numerically_equal(scenario.at("range").get<double>(),
+                                      100 / mass, *loaded.value),
+                "Loaded scenarios retain their numeric acceleration and range");
+      }
+    });
+  }
+
+  // Decisions: Luna, under owner delegation 2026-11-23. Expectations below
+  // come from zero material, actual rule operands and the public n/a contract.
+  suite.run("N1 literal zero-cell JSON agrees with blank authoring and round trips", [&] {
+    auto literal = Json::parse(R"({"schema":"apsis-shipyard-v4","name":"Blank",
+      "buildType":"ship","budget":100000,"loads":{"cargo":0,"jumpFuel":1,
+      "sublightFuel":1},"decks":[{"name":"Main deck","floors":{},"modules":[]}],
+      "nextId":1,"migrationNotes":[]})");
+    for (const auto type : {BlankType::ship, BlankType::station}) {
+      auto factory = blank_blueprint(active, type);
+      literal["name"] = factory.at("name");
+      literal["buildType"] = factory.at("buildType");
+      require(literal == factory, "Literal zero-cell source must equal the factory source");
+      const auto loaded = import_definition(literal.dump(), active, schema);
+      require(loaded.ok(), "Explicit zero-cell JSON must import");
+      const auto again = import_definition(loaded.value->definition.dump(), active, schema);
+      require(again.ok() && again.value->definition == loaded.value->definition,
+              "Zero-cell definitions export and reimport without changes");
+      const auto report = perf(literal.dump(), active, schema);
+      require(report == perf(factory.dump(), active, schema),
+              "Literal JSON and blank authoring calculate identically");
+      check_f20(report, true);
+      const auto &totals = report.at("data").at("definition").at("derived");
+      for (const auto *key : {"cost", "floorCount", "structureMass", "componentMass",
+                              "dryMass", "currentMass", "cargo", "fuel", "sublightFuel"})
+        require(totals.at(key).is_number() && totals.at(key) == 0,
+                "Zero material keeps a numeric zero direct total: " + std::string(key));
+    }
+  });
+
+  suite.run("nonblank real zero-mass geometry uses n/a beyond the blank shape", [&] {
+    auto changed = active.data();
+    changed["floor"]["mass"] = 0;
+    changed["floorMass"] = 0;
+    for (auto &part : changed["parts"])
+      if (part.at("id") == "cockpit") part["mass"] = 0;
+    const auto loaded = load_rules(changed.dump(), schema);
+    require(loaded.ok(), "Real replacement rules may assign zero material mass");
+    auto source = blank_blueprint(*loaded.value);
+    source["decks"][0]["floors"]["3,3"] = true;
+    source["decks"][0]["modules"].push_back(
+        {{"id",1},{"type","cockpit"},{"x",3},{"y",3},{"r",0}});
+    source["nextId"] = 2;
+    const auto report = perf(source.dump(), *loaded.value, schema);
+    check_f20(report, true);
+    require(report.at("data").at("definition").at("blueprint") == source &&
+                report.at("data").at("definition").at("derived").at("floorCount") == 1,
+            "Actual nonempty floors and modules must survive zero-mass calculation");
+    const auto &performance = report.at("data").at("performance");
+    require(performance.at("power").at("marginIdle") == -1 &&
+                performance.at("underpowered") == true,
+            "An idle power shortfall makes this ship underpowered despite "
+            "unavailable acceleration");
+  });
+
+  suite.run("independently invalid divisions and logarithms remain F10", [&] {
+    struct Invalid { const char *formula; Json expression; const char *output; };
+    const std::vector<Invalid> invalid{
+      {"acceleration", Json::array({"div", "thrust", 0}), "/performance/scenarios/current/acceleration"},
+      {"acceleration", Json::array({"div", "thrust", Json::array({"mul", "mass", 0})}),
+       "/performance/scenarios/current/acceleration"},
+      {"acceleration", Json::array({"div", "thrust",
+          Json::array({"sub", Json::array({"mul", "mass", 2}),
+                            Json::array({"add", "mass", "mass"})})}),
+       "/performance/scenarios/current/acceleration"},
+      {"acceleration", Json::array({"ln", Json::array({"mul", "mass", 0})}),
+       "/performance/scenarios/current/acceleration"},
+      {"acceleration", Json::array({"ln", -1}), "/performance/scenarios/current/acceleration"},
+      {"range", Json::array({"div", "rating", 0}), "/performance/scenarios/current/range"},
+      {"burnSeconds", Json::array({"div", "fuel", 0}), "/performance/sublight/fullBurnSeconds"},
+      {"exhaustVelocity", Json::array({"div", "thrust", 0}), "/performance/sublight/exhaustVelocity"},
+      {"deltaV", Json::array({"ln", 0}), "/performance/sublight/deltaV"},
+      {"deltaV", Json::array({"ln", -1}), "/performance/sublight/deltaV"},
+      {"fuelToDryMassRatio", Json::array({"div", "fuelMass", 0}), "/performance/fuelToDryMassRatio"}};
+    for (const auto &test : invalid) {
+      auto changed = active.data();
+      changed["formulas"][test.formula] = test.expression;
+      const auto loaded = load_rules(changed.dump(), schema);
+      require(loaded.ok(), "Well-shaped invalid arithmetic must reach F10 evaluation");
+      const auto report = perf(blank_blueprint(*loaded.value).dump(), *loaded.value, schema);
+      require(report.at("status") == "FAIL" && report.at("pass") == false &&
+                  report.at("data").is_null(), "Independently invalid arithmetic must reject calculation");
+      bool found = false;
+      for (const auto &entry : report.at("issues")) {
+        if (entry.at("code") == "formula_error") {
+          found = true;
+          require(entry.at("path") == "/formulas/" + std::string(test.formula) &&
+                      entry.at("severity") == "error" &&
+                      entry.at("details").at("outputPath") == test.output,
+                  "F10 identifies the actual failed formula and output");
+        }
+        require(entry.at("code") != "stat_unavailable" || entry.at("path") != test.output,
+                "The invalid expression cannot be reclassified as unavailable");
+      }
+      require(found, "The rejected expression must expose formula_error");
+    }
+    auto changed = active.data();
+    changed["formulas"]["structureMass"] = Json::array({"div", "floorCount", 0});
+    const auto loaded = load_rules(changed.dump(), schema);
+    require(loaded.ok(), "A well-shaped direct-total formula must load");
+    const auto report = perf(blank_blueprint(*loaded.value).dump(), *loaded.value, schema);
+    require(report.at("data").is_null() && has_issue(report, "formula_error"),
+            "F20 never exempts an invalid direct-total formula");
   });
 
   suite.run("a blank with positive current mass rejects undefined deltaV", [&] {
@@ -385,6 +1022,26 @@ int main() {
                   details.at("outputPath") == "/performance/sublight/deltaV",
               "The error identifies the failed deltaV calculation");
     }
+  });
+
+  suite.run("valid constant zero formulas remain numeric on a zero-cell design", [&] {
+    auto changed = active.data();
+    for (const auto *formula : {"acceleration", "range", "burnSeconds",
+                                "exhaustVelocity", "deltaV", "fuelToDryMassRatio"})
+      changed["formulas"][formula] = 0;
+    const auto loaded = load_rules(changed.dump(), schema);
+    require(loaded.ok(), "Constant zero formulas are valid real rules");
+    const auto report = perf(blank_blueprint(*loaded.value).dump(), *loaded.value, schema);
+    require(report.at("data").is_object() && !has_issue(report, "stat_unavailable"),
+            "Successfully evaluated zero must not be replaced by n/a");
+    const auto &performance = report.at("data").at("performance");
+    for (const auto *key : {"acceleration", "range", "fuelToDryMassRatio"})
+      require(performance.at(key).is_number() && performance.at(key) == 0,
+              "Successful summary arithmetic keeps numeric zero");
+    for (const auto *key : {"fullBurnSeconds", "currentBurnSeconds", "exhaustVelocity", "deltaV"})
+      require(performance.at("sublight").at(key).is_number() &&
+                  performance.at("sublight").at(key) == 0,
+              "Successful burn arithmetic keeps numeric zero");
   });
 
   return suite.finish();

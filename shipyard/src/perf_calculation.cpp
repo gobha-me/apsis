@@ -17,6 +17,46 @@ bool has_jump_fuel(double charges, const RulesSnapshot& rules) {
 namespace {
 struct FormulaFailure {};
 
+bool uses_variable(const Json& expression, std::string_view variable) {
+    if (!expression.is_array()) return expression == variable;
+    return std::any_of(expression.begin() + 1, expression.end(), [&](const Json& operand) {
+        return uses_variable(operand, variable);
+    });
+}
+
+FormulaRanges point_ranges(const Json& variables) {
+    FormulaRanges ranges;
+    for (const auto& [name, value] : variables.items()) {
+        ranges.emplace(name, FormulaRange::point(value.get<double>()));
+    }
+    return ranges;
+}
+
+double repeated_sum(double increment, double copies) {
+    double total = 0;
+    while (copies > 0) {
+        const auto next = total + increment;
+        if (next == total || !std::isfinite(next)) return next;
+        const auto step = next - total;
+        int exponent = 0, next_exponent = 0;
+        std::frexp(total, &exponent);
+        std::frexp(next, &next_exponent);
+        total = next;
+        --copies;
+
+        // At fixed binary64 spacing, addition has a constant rounded step once
+        // two steps agree, including ties rounded to even. Stop before the spacing changes.
+        if (copies == 0 || exponent != next_exponent || (total + increment) - total != step) continue;
+        const auto last = exponent == std::numeric_limits<double>::max_exponent
+            ? std::numeric_limits<double>::max() : std::nextafter(std::ldexp(1.0, exponent), 0.0);
+        auto steps = std::min(copies, std::floor((last - total) / step));
+        if (std::fma(steps, step, total) > last) --steps;
+        total = std::fma(steps, step, total);
+        copies -= steps;
+    }
+    return total;
+}
+
 struct Calculator {
     const RulesSnapshot& snapshot;
     const Json& rules;
@@ -29,7 +69,7 @@ struct Calculator {
     double thrust = 0, burn_rate = 0;
     double supply = 0, idle = 0, cruise = 0, jump = 0;
     std::size_t module_count = 0, engine_count = 0, life_support_count = 0;
-    bool blank = true;
+    bool exhaust_unavailable = false;
     Json drives = Json::array();
     double drive_cost = 0;
 
@@ -42,7 +82,6 @@ struct Calculator {
         }
         for (std::size_t d = 0; d < blueprint.at("decks").size(); ++d) {
             const auto& deck = blueprint.at("decks")[d];
-            blank = blank && deck.at("floors").empty() && deck.at("modules").empty();
             for (const auto& module : deck.at("modules")) {
                 ++module_count;
                 const auto& part = *parts.at(module.at("type").get<std::string>());
@@ -63,7 +102,6 @@ struct Calculator {
                 }
             }
         }
-        blank = blank && number("dryMass") == 0 && number("currentMass") == 0;
     }
 
     double number(const std::string& key) const { return totals.at(key).get<double>(); }
@@ -83,40 +121,219 @@ struct Calculator {
         return left - right < -snapshot.data().at("numeric").at("epsilon").get<double>();
     }
 
-    bool allowed_f20(const Issue& issue, std::string_view name) const {
-        const auto& node = rules.at(Json::json_pointer(issue.path));
-        const bool engine_less = engine_count == 0 && burn_rate == 0;
+    double floor_capacity() const {
+        const auto& grid = rules.at("grid");
+        return grid.at("w").get<double>() * grid.at("h").get<double>() *
+            rules.at("limits").at("maxDecks").get<double>();
+    }
+
+    FormulaRange part_total_range(const char* field) const {
+        double maximum = 0;
+        for (const auto& part : rules.at("parts"))
+            maximum = std::max(maximum, part.value(field, 0.0));
+        // maxModuleId is the inclusive upper ID; valid IDs start at zero.
+        const auto count = std::min(floor_capacity(),
+            rules.at("limits").at("maxModuleId").get<double>() + 1.0);
+        // Every accepted design has at most this many modules. Adding the
+        // largest contribution at every step bounds even mixed catalogs and
+        // preserves the rounding of the calculator's accumulation.
+        return {0, std::min(repeated_sum(maximum, count), std::numeric_limits<double>::max())};
+    }
+
+    std::optional<FormulaRange> rounded_range(std::string_view name, const FormulaRanges& inputs) const {
+        const auto range = bound_formula(rules.at("formulas").at(name), inputs);
+        if (!range) return std::nullopt;
+        constexpr auto largest = std::numeric_limits<double>::max();
+        const auto round_bound = [&](double value) {
+            // An overflowing endpoint does not make the whole range
+            // unresolvable. Keep a conservative finite bound so that the
+            // representable portion of the input domain remains available.
+            if (std::isinf(value)) return std::copysign(largest, value);
+            try {
+                return round_computed(value, snapshot);
+            } catch (const std::overflow_error&) {
+                return std::copysign(largest, value);
+            }
+        };
+        auto rounded = FormulaRange::finite(round_bound(range->lower), round_bound(range->upper));
+        if (rounded) rounded->integral = rules.at("numeric").at("precision") == 0;
+        return rounded;
+    }
+
+    std::optional<FormulaRange> design_mass_range(bool loaded) const {
+        const auto structure = rounded_range("structureMass",
+            {{"floorCount", {0, floor_capacity()}},
+             {"floorMass", FormulaRange::point(rules.at("floor").at("mass").get<double>())}});
+        if (!structure) return std::nullopt;
+        // Bound componentMass by the total that accepted designs can contain.
+        // An unconstrained range invents values outside the catalog's input
+        // domain and prevents useful endpoint witnesses from being checked.
+        const auto catalog_components = part_total_range("mass");
+        const auto components = catalog_components;
+        const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
+        if (!loaded || !dry) return dry;
+        // Use the loads actually accepted for this calculation. Unbounded
+        // intervals invent impossible negative cargo/fuel/carried loads (and
+        // arbitrarily large positive ones), which can make an invalid formula
+        // look resolvable when the design has no such mass source.
+        const auto cargo = rounded_range("cargoMass", cargo_inputs(loads.at("cargo").get<double>()));
+        const auto jump_fuel = rounded_range("jumpFuelMass", jump_fuel_inputs(loads.at("jumpFuel").get<double>()));
+        if (!cargo || !jump_fuel) return std::nullopt;
+        const auto carried = FormulaRange::point(number("carriedCurrentMass") - number("carriedDryMass"));
+        const auto sublight = FormulaRange::point(number("sublightFuel") * loads.at("sublightFuel").get<double>());
+        return rounded_range("loadedMass",
+            {{"dryMass", *dry}, {"cargoMass", *cargo}, {"jumpFuelMass", *jump_fuel},
+             {"sublightFuelMass", sublight}, {"carriedLoadMass", carried}});
+    }
+
+    Json cargo_inputs(double fraction) const {
+        return {{"cargoUnits", (number("cargo") + number("hidden")) * fraction},
+                {"cargoMassPerUnit", policy.at("cargoMassPerUnit")}};
+    }
+
+    Json jump_fuel_inputs(double charges) const {
+        return {{"jumpFuelCharges", charges},
+                {"jumpFuelMassPerCharge", policy.at("jumpFuelMassPerCharge")}};
+    }
+
+    static std::string_view unavailable_input(std::string_view name) {
+        if (name == "acceleration" || name == "range") return "mass";
+        if (name == "fuelToDryMassRatio") return "dryMass";
+        if (name == "deltaV") return "endMass";
+        return "burnRate";
+    }
+
+    bool design_failure(const Issue& issue, std::string_view name, const Json& variables) const {
         if (issue.code != "formula_error") return false;
-        // Missing exhaust velocity is a dependency of the unresolved engine-less
-        // evaluation, never permission to substitute a zero exhaust velocity.
-        if (name == "deltaV" && engine_less && node.is_string() && node == "exhaustVelocity") return true;
-        if (issue.details.value("operator", std::string()) == "ln") {
-            return blank && name == "deltaV" && issue.details.value("operand", -1.0) == 0;
+        const auto& node = rules.at(Json::json_pointer(issue.path));
+        if (node == "exhaustVelocity") return name == "deltaV" && exhaust_unavailable;
+        const auto operation = issue.details.value("operator", std::string());
+        const bool logarithm = operation == "ln";
+        if (logarithm) {
+            if (issue.details.at("operand") != 0) return false;
+        } else if (operation != "div") {
+            return false;
         }
-        if (issue.details.value("operator", std::string()) != "div" ||
-            !node.is_array() || node.size() != 3 || !node[2].is_string()) return false;
-        const auto denominator = node[2].get<std::string>();
-        if (blank && (name == "acceleration" || name == "range") && denominator == "mass") return true;
-        if (blank && name == "deltaV" && denominator == "endMass") return true;
-        if (blank && name == "fuelToDryMassRatio" && denominator == "dryMass") return true;
-        return engine_less && (name == "burnSeconds" || name == "exhaustVelocity") && denominator == "burnRate";
+
+        const auto input = unavailable_input(name);
+        if (input == "burnRate" && engine_count != 0) return false;
+        if (variables.at(input) != 0) return false;
+
+        const auto& operand = node[logarithm ? 1 : 2];
+        return uses_variable(operand, input) ||
+            (name == "deltaV" && variables.at("startMass") == 0 && uses_variable(operand, "startMass"));
+    }
+
+    bool formula_can_resolve(std::string_view name, const Json& variables,
+                             bool needs_design_input, bool needs_exhaust) const {
+        auto ranges = point_ranges(variables);
+        const auto input = unavailable_input(name);
+        if (needs_design_input && input == "burnRate") {
+            ranges.at("burnRate") = part_total_range("burnRate");
+        } else if (needs_design_input && name == "deltaV") {
+            const auto start = ranges.at("startMass").upper;
+            if (start == 0) {
+                const auto mass = design_mass_range(true);
+                if (!mass) return false;
+                ranges.at("startMass") = *mass;
+            }
+            const auto start_range = ranges.at("startMass");
+            const auto end = FormulaRange::finite(
+                start_range.lower - part_total_range("sublightCapacity").upper, start_range.upper);
+            if (!end) return false;
+            ranges.at("endMass") = *end;
+        } else if (needs_design_input) {
+            const auto mass = design_mass_range(input != "dryMass");
+            if (!mass) return false;
+            ranges.at(std::string(input)) = *mass;
+        }
+        if (ranges.contains("thrust")) ranges.at("thrust") = part_total_range("thrustKN");
+        if (needs_exhaust) {
+            const auto exhaust = bound_formula(rules.at("formulas").at("exhaustVelocity"),
+                {{"thrust", part_total_range("thrustKN")}, {"burnRate", part_total_range("burnRate")}});
+            if (!exhaust) return false;
+            ranges.emplace("exhaustVelocity", *exhaust);
+        }
+        const auto& expression = rules.at("formulas").at(name);
+        const auto resolves = [&] {
+            if (name == "deltaV")
+                return bound_formula(expression, ranges, {"endMass", "startMass"}).has_value();
+            return bound_formula(expression, ranges).has_value();
+        };
+        if (resolves()) return true;
+
+        // Interval arithmetic can reject a wide input domain because its
+        // divisor range includes zero. Subdivide that domain until a finite
+        // subrange proves a witness, or all subranges are proven invalid.
+        // A bounded search that cannot prove either result keeps F10 strict.
+        if (needs_design_input && ranges.contains(input)) {
+            const auto domain = ranges.at(std::string(input));
+            std::vector<FormulaRange> pending{domain};
+            constexpr std::size_t max_subranges = 8192;
+            std::size_t examined = 0;
+            bool unresolved = false;
+            while (!pending.empty() && examined++ < max_subranges) {
+                const auto current = pending.back();
+                pending.pop_back();
+                if (current.integral) {
+                    // Integral inputs have no legal witnesses between adjacent
+                    // integers. Keep every child range aligned to the discrete
+                    // domain so fractional-only results cannot prove availability.
+                    const auto lower = std::ceil(current.lower);
+                    const auto upper = std::floor(current.upper);
+                    if (lower > upper) continue;
+                    const FormulaRange integral_range{lower, upper, true};
+                    ranges.at(std::string(input)) = integral_range;
+                    if (resolves()) return true;
+                    if (lower == upper) continue;
+                    const auto midpoint = std::floor(lower / 2 + upper / 2);
+                    if (midpoint < lower || midpoint >= upper) continue;
+                    pending.push_back({midpoint + 1, upper, true});
+                    pending.push_back({lower, midpoint, true});
+                    continue;
+                }
+                ranges.at(std::string(input)) = current;
+                if (resolves()) return true;
+                const auto midpoint = current.lower / 2 + current.upper / 2;
+                if (midpoint == current.lower || midpoint == current.upper) {
+                    unresolved = true;
+                    continue;
+                }
+                pending.push_back({midpoint, current.upper, current.integral});
+                pending.push_back({current.lower, midpoint, current.integral});
+            }
+            // Only a concrete finite witness can establish that this formula
+            // is unavailable for some legal design. An exhausted or
+            // unsplittable search is inconclusive, so keep F10 strict.
+            if (unresolved || !pending.empty()) return false;
+        }
+        return false;
+    }
+
+    static Json metric(const std::optional<double>& value) {
+        return value ? Json(*value) : Json("n/a");
     }
 
     std::optional<double> formula(std::string_view name, const Json& variables,
-                                  const std::string& output_path, bool allow_pending = false) {
+                                  const std::string& output_path, bool allow_unavailable = false) {
         auto result = evaluate_formula(snapshot, name, variables);
         if (result.ok()) return *result.value;
         Json evaluations = Json::array();
         bool rejected = false;
+        bool needs_design_input = false;
+        bool needs_exhaust = false;
         const Issue* truncated = nullptr;
         for (auto& issue : result.issues) {
             if (issue.code == "issues_truncated") { truncated = &issue; continue; }
-            if (allow_pending && allowed_f20(issue, name)) {
+            if (allow_unavailable && design_failure(issue, name, variables)) {
                 Json evaluation = {{"formula", name}, {"formulaPath", issue.path}};
                 if (issue.details.contains("operator")) evaluation["operator"] = issue.details.at("operator");
                 if (issue.details.contains("operand")) evaluation["operand"] = issue.details.at("operand");
                 if (issue.details.contains("denominator")) evaluation["denominator"] = issue.details.at("denominator");
-                if (rules.at(Json::json_pointer(issue.path)).is_string()) evaluation["dependency"] = "exhaustVelocity";
+                if (rules.at(Json::json_pointer(issue.path)).is_string()) {
+                    needs_exhaust = true;
+                    evaluation["dependency"] = "exhaustVelocity";
+                } else needs_design_input = true;
                 evaluations.push_back(std::move(evaluation));
             } else {
                 issue.details["outputPath"] = output_path;
@@ -129,7 +346,24 @@ struct Calculator {
             throw IssueLimitReached{};
         }
         if (rejected || evaluations.empty()) throw FormulaFailure{};
-        add_issue(issues, {"pending_F20", "warning", "pending F20: formula output is omitted until Luna defines this case.",
+        // Reject only when the full expression has no finite result over the
+        // design input bounds. A nonempty range can include unattainable inputs.
+        if (!formula_can_resolve(name, variables, needs_design_input, needs_exhaust)) {
+            const auto path = "/formulas/" + std::string(name);
+            const bool has_root_error = std::any_of(result.issues.begin(), result.issues.end(),
+                [&](const Issue& issue) { return issue.path == path; });
+            if (!has_root_error) {
+                auto issue = error("formula_error", "Formula has no finite result within the design input bounds.", path);
+                issue.details["outputPath"] = output_path;
+                add_issue(issues, std::move(issue));
+            }
+            for (auto& issue : result.issues) {
+                issue.details["outputPath"] = output_path;
+                add_issue(issues, std::move(issue));
+            }
+            throw FormulaFailure{};
+        }
+        add_issue(issues, {"stat_unavailable", "warning", "This design does not define the stat; its value is n/a.",
             output_path, {{"finding", "F20"}, {"evaluations", std::move(evaluations)}}});
         return std::nullopt;
     }
@@ -145,23 +379,22 @@ struct Calculator {
 
     Json scenario(const std::string& name, const Json& fractions, double carried_load, double endurance) {
         const auto path = "/performance/scenarios/" + name;
-        const auto cargo_mass = required("cargoMass", {{"cargoUnits", (number("cargo") + number("hidden")) * fractions.at("cargo").get<double>()},
-            {"cargoMassPerUnit", policy.at("cargoMassPerUnit")}}, path + "/cargoMass");
+        const auto cargo_mass = required("cargoMass", cargo_inputs(fractions.at("cargo").get<double>()), path + "/cargoMass");
         const auto charges = number("fuel") * fractions.at("jumpFuel").get<double>();
-        const auto jump_mass = required("jumpFuelMass", {{"jumpFuelCharges", charges},
-            {"jumpFuelMassPerCharge", policy.at("jumpFuelMassPerCharge")}}, path + "/jumpFuelMass");
+        const auto jump_mass = required("jumpFuelMass", jump_fuel_inputs(charges), path + "/jumpFuelMass");
         const auto sublight_mass = number("sublightFuel") * fractions.at("sublightFuel").get<double>();
-        const auto mass = round_computed(required("loadedMass", {{"dryMass", totals.at("dryMass")},
+        const Json load_inputs = {{"dryMass", totals.at("dryMass")},
             {"cargoMass", cargo_mass}, {"jumpFuelMass", jump_mass}, {"sublightFuelMass", sublight_mass},
-            {"carriedLoadMass", carried_load}}, path + "/mass"), snapshot);
+            {"carriedLoadMass", carried_load}};
+        const auto mass = round_computed(required("loadedMass", load_inputs, path + "/mass"), snapshot);
         Json result = {{"mass", mass}, {"thrust", thrust}, {"cargoMass", cargo_mass},
             {"jumpFuelMass", jump_mass}, {"sublightFuelMass", sublight_mass}, {"carriedLoadMass", carried_load},
             {"loads", fractions}, {"jumpCharges", charges}, {"endurance", endurance}, {"power", power()}};
         const auto acceleration = formula("acceleration", {{"thrust", thrust}, {"mass", mass}}, path + "/acceleration", true);
-        if (acceleration) result["acceleration"] = *acceleration;
+        result["acceleration"] = metric(acceleration);
         const auto range = formula("range", {{"rating", totals.at("rating")}, {"massReference", policy.at("massReference")},
             {"mass", mass}}, path + "/range", true);
-        if (range) result["range"] = *range;
+        result["range"] = metric(range);
         result["jumpCount"] = required("jumpCount", {{"fuel", charges}, {"fuelPerJump", policy.at("jumpFuelPerJump")}}, path + "/jumpCount");
         return result;
     }
@@ -192,16 +425,17 @@ struct Calculator {
         const auto current = scenarios.at("current");
         Json sublight = {{"capacity", totals.at("sublightFuel")}, {"current", current.at("sublightFuelMass")}, {"burnRate", burn_rate}};
         const auto full_burn = formula("burnSeconds", {{"fuel", totals.at("sublightFuel")}, {"burnRate", burn_rate}}, "/performance/sublight/fullBurnSeconds", true);
-        if (full_burn) sublight["fullBurnSeconds"] = *full_burn;
+        sublight["fullBurnSeconds"] = metric(full_burn);
         const auto current_burn = formula("burnSeconds", {{"fuel", current.at("sublightFuelMass")}, {"burnRate", burn_rate}}, "/performance/sublight/currentBurnSeconds", true);
-        if (current_burn) sublight["currentBurnSeconds"] = *current_burn;
+        sublight["currentBurnSeconds"] = metric(current_burn);
         const auto exhaust = formula("exhaustVelocity", {{"thrust", thrust}, {"burnRate", burn_rate}}, "/performance/sublight/exhaustVelocity", true);
-        if (exhaust) sublight["exhaustVelocity"] = *exhaust;
+        exhaust_unavailable = !exhaust;
+        sublight["exhaustVelocity"] = metric(exhaust);
         Json delta_variables = {{"startMass", current.at("mass")},
             {"endMass", current.at("mass").get<double>() - current.at("sublightFuelMass").get<double>()}};
         if (exhaust) delta_variables["exhaustVelocity"] = *exhaust;
         const auto delta_v = formula("deltaV", delta_variables, "/performance/sublight/deltaV", true);
-        if (delta_v) sublight["deltaV"] = *delta_v;
+        sublight["deltaV"] = metric(delta_v);
         const auto fuel_mass = required("fuelCapacityMass", {{"sublightCapacity", totals.at("sublightFuel")},
             {"jumpCapacity", totals.at("fuel")}, {"jumpFuelMassPerCharge", policy.at("jumpFuelMassPerCharge")}}, "/performance/fuelCapacityMass");
         const auto fuel_ratio = formula("fuelToDryMassRatio", {{"fuelMass", fuel_mass}, {"dryMass", totals.at("dryMass")}}, "/performance/fuelToDryMassRatio", true);
@@ -212,11 +446,11 @@ struct Calculator {
                 {"massPerCharge", policy.at("jumpFuelMassPerCharge")}, {"fuelPerJump", policy.at("jumpFuelPerJump")},
                 {"maxRangeJumps", required("jumpCount", {{"fuel", totals.at("fuel")}, {"fuelPerJump", policy.at("jumpFuelPerJump")}}, "/performance/jump/maxRangeJumps")},
                 {"currentJumps", current.at("jumpCount")}, {"driveCosts", drives}, {"driveCost", drive_cost}}}};
-        if (fuel_ratio) result["fuelToDryMassRatio"] = *fuel_ratio;
+        result["fuelToDryMassRatio"] = metric(fuel_ratio);
         for (const auto* key : {"acceleration", "range", "cargoMass", "jumpFuelMass", "sublightFuelMass", "carriedLoadMass"}) {
             if (current.contains(key)) result[key] = current.at(key);
         }
-        if (current.contains("acceleration")) {
+        if (current.at("acceleration").is_number()) {
             double best = -std::numeric_limits<double>::infinity();
             for (const auto& band : policy.at("accelerationBands")) {
                 const auto minimum = band.at("min").get<double>();
@@ -224,12 +458,13 @@ struct Calculator {
                     result["accelerationRating"] = band.at("label"); best = minimum;
                 }
             }
-        }
+        } else result["accelerationRating"] = "n/a";
         const bool ship = blueprint.at("buildType") == "ship";
-        const bool weak = current.contains("acceleration") && near_less(current.at("acceleration"), policy.at("underpoweredAcceleration"));
-        if (current.contains("acceleration")) {
-            result["underpowered"] = ship && (weak || near_less(supply, idle) || near_less(supply, cruise) || near_less(supply, jump));
-        }
+        const bool acceleration_known = current.at("acceleration").is_number();
+        const bool weak = acceleration_known && near_less(current.at("acceleration"), policy.at("underpoweredAcceleration"));
+        if (!ship) result["underpowered"] = false;
+        else if (near_less(supply, idle) || near_less(supply, cruise) || near_less(supply, jump)) result["underpowered"] = true;
+        else result["underpowered"] = acceleration_known ? Json(weak) : Json("n/a");
         for (const auto& [phase, demand] : std::map<std::string, double>{{"idle", idle}, {"cruise", cruise}, {"jump", jump}}) {
             if (near_less(supply, demand)) advisory("power_shortfall", "Demand exceeds the active rules' available power supply.",
                 "/performance/power/" + phase, {{"phase", phase}, {"supply", supply}, {"demand", demand}});
