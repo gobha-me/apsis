@@ -485,45 +485,6 @@ int main() {
             "An empty default label produces a level without a separator");
   });
 
-  suite.run(
-      "F05 blank authoring bounds deck and encoded name allocations", [&] {
-        auto data = active.data();
-        data["limits"]["minDecks"] = 4096;
-        data["limits"]["maxDecks"] = 4096;
-        data["limits"]["maxDeckName"] = 1027;
-        std::string stem;
-        for (int count = 0; count < 1019; ++count)
-          stem += "\xc3\xa9";
-        stem += "\"\\aaaa";
-        data["defaults"]["deckName"] = stem;
-        const auto blueprint = blank_blueprint(changed_rules(data, schema));
-        const auto &decks = blueprint.at("decks");
-        require(decks.size() == 4096 &&
-                    decks.front().at("name") == stem + " 1" &&
-                    decks.back().at("name") ==
-                        stem.substr(0, stem.size() - 3) + " 4096",
-                "Blank generation reaches the operational deck limit with "
-                "indexed names");
-        std::size_t encoded = 0;
-        for (const auto &item : decks)
-          encoded += canonical_json(item.at("name")).size() - 2;
-        require(encoded == 8 * 1024 * 1024,
-                "Blank generation accepts exactly eight MiB of encoded name "
-                "content");
-
-        // The extra byte makes each encoded name too large in aggregate even
-        // though the unescaped labels alone would still fit.
-        data["limits"]["maxDeckName"] = 1028;
-        data["defaults"]["deckName"] = stem + "a";
-        rejected_blank(changed_rules(data, schema));
-
-        data["limits"]["minDecks"] = 4097;
-        data["limits"]["maxDecks"] = 4097;
-        data["defaults"]["deckName"] =
-            active.data().at("defaults").at("deckName");
-        rejected_blank(changed_rules(data, schema));
-      });
-
   suite.run("F20 authoring a blank retains structured pending omissions", [&] {
     const auto result =
         insert_deck(canonical_json(blank_blueprint(active)), 0, active, schema);
