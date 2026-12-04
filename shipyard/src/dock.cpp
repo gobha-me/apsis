@@ -85,8 +85,8 @@ bool within_port_alignment(const detail::ModuleState& airlock, const detail::Mod
     return (dx == 0 || dy == 0) && std::abs(dx) + std::abs(dy) <= maximum_distance_cells * 2;
 }
 
-void add_port_visitor_issues(std::vector<Issue>& issues, const std::vector<Issue>& visitor_issues,
-                             const Json& rules, const std::vector<const detail::ModuleState*>& aligned_airlocks) {
+void add_aligned_airlock_issues(std::vector<Issue>& issues, const Json& rules,
+                                const std::vector<const detail::ModuleState*>& aligned_airlocks) {
     const auto& checks = rules.at("validation").at("checks");
     const bool reachability_required = checks.at("unreachable_component").at("severity") == "error";
     const bool clearance_required = checks.at("blocked_approach").at("severity") == "error";
@@ -97,19 +97,8 @@ void add_port_visitor_issues(std::vector<Issue>& issues, const std::vector<Issue
     const bool report_unreachable = !has_usable_airlock || !reachability_required;
     const bool report_blocked = !has_usable_airlock || !clearance_required;
 
-    // Ordinary inspection can also emit these candidate faults. Filter them
-    // before adding them to the docking report so both sources use the same rule.
-    for (const auto& issue : visitor_issues) {
-        if (has_usable_airlock && issue.severity == "error" &&
-            (issue.code == "unreachable_component" || issue.code == "blocked_approach") &&
-            std::any_of(aligned_airlocks.begin(), aligned_airlocks.end(), [&](const auto* airlock) {
-                return airlock->path == issue.path;
-            })) continue;
-        detail::add_issue(issues, issue);
-    }
-
-    // Keep warnings at their configured severity. Candidate faults at error
-    // severity block docking only when every aligned airlock is unusable.
+    // Ordinary structural findings are already in the report. Add warnings
+    // for candidate faults and supplement errors if no aligned candidate is usable.
     for (const auto* airlock : aligned_airlocks) {
         const auto add_if_missing = [&](std::string code, std::string message) {
             const auto duplicate = [&](const Issue& issue) {
@@ -215,10 +204,9 @@ Json dock(std::string_view host_bytes, std::size_t target_deck,
                      (!options.approachClearance && issue.code == "blocked_approach"))) continue;
                 detail::add_issue(structural_issues, issue);
             }
+            for (const auto& issue : visitor_structure.issues) detail::add_issue(structural_issues, issue);
             if (options.structural && options.matchingAirlock && !aligned_airlocks.empty()) {
-                add_port_visitor_issues(structural_issues, visitor_structure.issues, rules.data(), aligned_airlocks);
-            } else {
-                for (const auto& issue : visitor_structure.issues) detail::add_issue(structural_issues, issue);
+                add_aligned_airlock_issues(structural_issues, rules.data(), aligned_airlocks);
             }
         } catch (const detail::IssueLimitReached&) {
             if (options.structural) import_issues(issues, structural_issues, "");
