@@ -413,10 +413,11 @@ std::optional<FormulaRange> bound_formula(const Json& node, const FormulaRanges&
             if (right->lower == 0 && right->upper == 0) return std::nullopt;
             if (node[1].is_string() && node[1] == node[2]) return FormulaRange::point(1);
             if (left->lower == 0 && left->upper == 0) return FormulaRange::point(0);
-            if (right->lower < 0 && right->upper > 0)
-                return FormulaRange::all();
-            if (right->lower == 0) right->lower = smallest;
-            if (right->upper == 0) right->upper = -smallest;
+            // A divisor whose range reaches zero is not safely resolvable.
+            // Independent interval bounds can hide correlations (for example
+            // 2 * mass - (mass + mass)), so treating a sign-spanning range as
+            // merely unavailable could suppress a guaranteed division error.
+            if (right->lower <= 0 && right->upper >= 0) return std::nullopt;
             left = extrema(*left, *right, [](double a, double b) { return a / b; });
         }
         if (!left) return std::nullopt;

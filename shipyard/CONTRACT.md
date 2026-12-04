@@ -365,11 +365,10 @@ reject rules at load time (F10). Only structureMass, dryMass, cargoMass,
 jumpFuelMass, and loadedMass are internally evaluated for direct totals.
 Missing operands, zero division, invalid logarithms, overflow, and nonfinite
 intermediates fail with a formula path; no zero fallback exists.
-There is no performance evaluation API here: acceleration/range/burnSeconds/
-exhaustVelocity/deltaV/fuelToDryMassRatio remain for #51. Applicable blank and
-engine-less cases return a nonblocking `pending_F20` issue naming the excluded
-evaluations. No excluded F20 value or numeric stand-in is emitted, and blank
-imports succeed with pending reports.
+Performance evaluation is provided by `perf()`. Unavailable derived statistics
+are emitted as `n/a` with nonblocking `stat_unavailable` warnings; actual formula
+errors remain failures. Import and structural validation do not evaluate these
+statistics or emit speculative F20 warnings.
 
 The local schema checker implements a bounded Draft 2020-12 vocabulary:
 $schema, $id (root only), $ref (bundled documents and JSON Pointers), $defs,
@@ -529,11 +528,10 @@ reject rules at load time (F10). Only structureMass, dryMass, cargoMass,
 jumpFuelMass, and loadedMass are internally evaluated for direct totals.
 Missing operands, zero division, invalid logarithms, overflow, and nonfinite
 intermediates fail with a formula path; no zero fallback exists.
-There is no performance evaluation API here: acceleration/range/burnSeconds/
-exhaustVelocity/deltaV/fuelToDryMassRatio remain for #51. Applicable blank and
-engine-less cases return a nonblocking `pending_F20` issue naming the excluded
-evaluations. No excluded F20 value or numeric stand-in is emitted, and blank
-imports succeed with pending reports.
+Performance evaluation is provided by `perf()`. Unavailable derived statistics
+are emitted as `n/a` with nonblocking `stat_unavailable` warnings; actual formula
+errors remain failures. Import and structural validation do not evaluate these
+statistics or emit speculative F20 warnings.
 
 The local schema checker implements a bounded Draft 2020-12 vocabulary:
 $schema, $id (root only), $ref (bundled documents and JSON Pointers), $defs,
@@ -576,8 +574,9 @@ errors retain the inspectable definition unless issue collection is truncated.
 checks. Cached validation is discarded.
 `validation.ready` is false on structural failure and null on structural pass;
 `jumpReady` stays null until #51 evaluates rule-defined performance checks.
-Applicable `pending_F20` remains nonblocking and excluded values remain absent.
-No performance warnings or affordability checks are introduced here.
+`validate` does not calculate performance statistics or emit F20 warnings.
+Unavailable statistics are reported by `perf()` as `n/a` with
+`stat_unavailable` warnings; formula errors remain failures.
 
 CLI and HTTP always use default `ValidationOptions` and `DockOptions`; adapters
 never map request fields onto these switches. The types remain in the public
@@ -716,11 +715,10 @@ reject rules at load time (F10). Only structureMass, dryMass, cargoMass,
 jumpFuelMass, and loadedMass are internally evaluated for direct totals.
 Missing operands, zero division, invalid logarithms, overflow, and nonfinite
 intermediates fail with a formula path; no zero fallback exists.
-There is no performance evaluation API here: acceleration/range/burnSeconds/
-exhaustVelocity/deltaV/fuelToDryMassRatio remain for #51. Applicable blank and
-engine-less cases return a nonblocking `pending_F20` issue naming the excluded
-evaluations. No excluded F20 value or numeric stand-in is emitted, and blank
-imports succeed with pending reports.
+Performance evaluation is provided by `perf()`. Unavailable derived statistics
+are emitted as `n/a` with nonblocking `stat_unavailable` warnings; actual formula
+errors remain failures. Import and structural validation do not evaluate these
+statistics or emit speculative F20 warnings.
 
 The local schema checker implements a bounded Draft 2020-12 vocabulary:
 $schema, $id (root only), $ref (bundled documents and JSON Pointers), $defs,
@@ -757,8 +755,9 @@ errors retain the inspectable definition. `data.structuralPass` and the envelope
 status describe the enabled structural checks. Cached validation is discarded.
 `validation.ready` is false on structural failure and null on structural pass;
 `jumpReady` stays null until #51 evaluates rule-defined performance checks.
-Applicable `pending_F20` remains nonblocking and excluded values remain absent.
-No performance warnings or affordability checks are introduced here.
+`validate` does not calculate performance statistics or emit F20 warnings.
+Unavailable statistics are reported by `perf()` as `n/a` with
+`stat_unavailable` warnings; formula errors remain failures.
 
 `ValidationOptions.crewRoutes` and `.approachClearance` default to true and are
 reported in `data.checks`. Geometry uses active part footprints and cardinal
@@ -853,8 +852,9 @@ errors retain the inspectable definition. `data.structuralPass` and the envelope
 status describe the enabled structural checks. Cached validation is discarded.
 `validation.ready` is false on structural failure and null on structural pass;
 `jumpReady` stays null until #51 evaluates rule-defined performance checks.
-Applicable `pending_F20` remains nonblocking and excluded values remain absent.
-No performance warnings or affordability checks are introduced here.
+`validate` does not calculate performance statistics or emit F20 warnings.
+Unavailable statistics are reported by `perf()` as `n/a` with
+`stat_unavailable` warnings; formula errors remain failures.
 
 CLI and HTTP always use default `ValidationOptions` and `DockOptions`; adapters
 never map request fields onto these switches. The types remain in the public
@@ -1010,11 +1010,10 @@ reject rules at load time (F10). Only structureMass, dryMass, cargoMass,
 jumpFuelMass, and loadedMass are internally evaluated for direct totals.
 Missing operands, zero division, invalid logarithms, overflow, and nonfinite
 intermediates fail with a formula path; no zero fallback exists.
-There is no performance evaluation API here: acceleration/range/burnSeconds/
-exhaustVelocity/deltaV/fuelToDryMassRatio remain for #51. Applicable blank and
-engine-less cases return a nonblocking `pending_F20` issue naming the excluded
-evaluations. No excluded F20 value or numeric stand-in is emitted, and blank
-imports succeed with pending reports.
+Performance evaluation is provided by `perf()`. Unavailable derived statistics
+are emitted as `n/a` with nonblocking `stat_unavailable` warnings; actual formula
+errors remain failures. Import and structural validation do not evaluate these
+statistics or emit speculative F20 warnings.
 
 The local schema checker implements a bounded Draft 2020-12 vocabulary:
 $schema, $id (root only), $ref (bundled documents and JSON Pointers), $defs,
