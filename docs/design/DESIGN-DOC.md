@@ -7,7 +7,7 @@ Layer 9 · written 2026-11-30 · revised 2026-11-30 (layer 9b: sections 2, 3, 8 
 
 **What this is.** One place that says what the Apsis logistics sandbox *is*, why each rule exists, what the eight simulation layers measured, and what is still an open call. It covers the master spec at rev 46 (`SPEC.md` in the code tree). The claude.ai spec doc (rev 41) is superseded and is not used here [SPEC header; R5].
 
-**What this is not.** It is not a new layer of the sim. The sim is frozen for this layer: no new mechanics, no retuned placeholders, no new batch [BRIEF-9, notes on layer 8, items 1–2]. Every number below comes from an existing report or output file.
+**What this is not.** It is not a new layer of the sim. The sim is frozen for this layer: no new mechanics, no retuned placeholders, no new batch [BRIEF-9, notes on layer 8, items 1–2]. Historical measurements below come from existing reports or output files; later design decisions and their placeholder values are explicitly labelled, not simulation results.
 
 **How to read it.**
 - **Atlas (design):** sections 1–7 (the game, lore, look and feel, factions, rules with reasons, jumps, deep scans), then 8 (MVP scope) and 12 (open questions).
@@ -61,7 +61,7 @@ Layers 1 to 4e have no REPORT file in `/config/apsis-sandbox`; their figures cit
 ### 1.1 Structure {#apsis.game.structure}
 aliases: structure, completion, roguelite
 
-Decision · Arete · 2026-12-02 07:33 ET · FTL, Hades · Apsis is a roguelite with a known, reachable completion and a light story spine; runs are open-ended; lore fragments unlock across runs to explain why the world works as it does; lore content is Dreamer's.
+Decision · Arete · 2026-12-02 07:33 ET · FTL, Hades · Apsis is a roguelite intended to have a known, reachable completion and a light story spine; runs are open-ended; lore fragments unlock across runs to explain why the world works as it does; lore content is Dreamer's.
 
 > **Agent: Arete** · 2026-12-02 ET · constraints that follow. (a) The **completion condition** is not named yet; it must be a game state, not a story beat. A proposal is in the fun-pass doc (reach and chart a far pocket and bring the data home). (b) Lore unlocks live **outside** the deterministic sim (D3, standing). (c) Lore gives **information, never power**, so the cross-run layer cannot become a grind or a dominant strategy. (d) This keeps the stance in 2.1 ("roguelike, lore-heavy, not campaign-driven"): no campaign, but a reachable ending.
 
@@ -262,9 +262,9 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 | Drive 0.5 / 1.0 / 1.5 / 2.0 / 3.0 | 4 / 8 / 14 / 22 / 40 | 4 / 10 / 18 / 28 / 50 | Range in J | [SPEC B2; README L3] |
 | Tank (1 jump) | 3 | 2 | One jump between docks | [SPEC B2; README L3] |
 | Hold (10 units) | 8 | 3 | Cargo | [SPEC B2; README L3] |
-| Hidden compartment (10 units) | 16 | 4 | Cargo inside escapes a scan | [SPEC B2; README L3] |
+| Hidden compartment (10 units) | 16 | 4 | Concealment subject to the scan rules in 5.2 and 5.6 | [SPEC B2; README L3] |
 | Shield (1 point, max 3) | 6 | 6 | −20% misjump and hazard damage | [SPEC B2; README L3] |
-| Weapon (1 point, max 3) | 6 | 8 | +100‰ on the resist roll vs pirates and rogue bodies | [SPEC B2; README L3] |
+| Weapon (1 point, max 3) | 6 | 8 | Historical +100‰ resist-roll effect; no 0.5 gameplay effect | [SPEC B2; README L3] |
 
 - **Why mass and space, not slots:** under v0.20's slot limit, drive + hold + tank was best or tied-best for 10 of 11 styles and stealth lost its slot everywhere [v020/README20.md; SPEC E3]. Mass makes every part a trade against range.
 - **Stock ship:** Medium hull, drive 1.5, hold 80, tank 6: space 96 of 120, mass 94, effective range 1.59 J [SPEC B2; README L3].
@@ -274,13 +274,31 @@ This is the master spec at rev 46, rule by rule, in plain words, with why each r
 - **Stock ships are saved builds.** The shipyard is freeform; the starter (Medium, drive 1.5, 6 jumps, 80 hold), the runner (Light, drive 2.0, 4 jumps, 20 hold) and the freighter (Heavy, drive 2.0, 6 jumps, 100 hold) are builds that pass the builder's checks. **Why:** no special-case ships [SPEC B2, 2026-11-20; README bubbles; README L3].
 - **Refits** buy one part, priced by size: up to 8 space 2,500; 9–16 space 5,000; 17+ and any hull 7,500. The span's three steps are cumulative refit spend of 2,500 / 7,500 / 15,000 [SPEC B2; SPEC P; README L3]. **Why:** the flatter ladder set for the span test [SPEC A4].
 - **Hull swaps keep the parts that fit.** A refit can leave one part behind instead of buying one (no refund; no resale in v2) [SPEC B2; SPEC B7; R5]. **Why:** the explorer build needs it to fit a 3.0 drive in a Medium hull [R5].
-- **Shields and weapons have pre-combat roles only.** Resisting a lawful patrol stays out until combat, because it would be a charge [SPEC B2]. No bot fits either; `shields` and `weapons` off change no wide career, so they are "reported plainly as earning nothing" [R7; e3e4_l8.txt; R8].
+- **Shields have a pre-combat role; weapons do not.** Weapons have no gameplay effect until combat (0.10); lawful-patrol resistance also stays out until combat, because it would be a charge [SPEC B2; Ruling (2026-11-30)]. No bot fits either in the archived batch; `shields` and `weapons` off change no wide career, so they are "reported plainly as earning nothing" [R7; e3e4_l8.txt; R8].
 - **`hulls` off = the v0.20 fixed upgrades** (built in layer 8, for E4): the stock build plus at most 3 of four upgrades, each once (drive one rating up, hold +50%, a 10-unit compartment, tank +2), priced 2,500 / 5,000 / 7,500 by slots used; mass ignored [SPEC B2; R8].
 
 #### Hold formula {#apsis.ships.hold-formula}
 aliases: hand-carry, handGoods, hold formula
 
-> **Agent: Arete** · 2026-12-02 ET · fun-pass. Standing rules for this section, all consistent with the 2026-11-30 rulings: (1) stacking is about cargo space and jobs taken, not tonnage; tonnage matters only for in-atmosphere delivery (0.9); (2) a pilot hand-carries notes plus X goods (per Arete's 2026-12-01 hold-formula draft: 0 goods at 0.5, 2 units at 0.7 as a switchable placeholder, always visible to a scan); (3) the ship builder gets special holds (one `smuggling` kind at 0.7; capacity still comes only from modules); (4) **weapons do nothing until combat (0.10)**, so the 0.5 builder should hide them or label them "no effect until 0.10"; a visible part that cannot matter is a false choice. Shields keep a real effect and stay. Source: Burgun; Elias, Garfield & Gutschera (dominated option). Fun-pass issues 3 and 4.
+**Capacity contract for #99 (Agent: Codex).** The Game Design Lead's [2026-12-01 decision](https://github.com/gobha-me/apsis/issues/99#issuecomment-7322075196) makes capacity module-derived, not area-derived. For a whole hold H, let M(H) be the set of distinct physical cargo modules contained in its declared space (across decks). For a module m, `cargo(m)` and `hidden(m)` are its ordinary and concealed cargo-unit effects in the applicable rules snapshot (zero when absent).
+
+- Ordinary capacity: `C(H) = sum(cargo(m) for m in M(H))`.
+- Hidden capacity: `C_hid(H) = sum(hidden(m) for m in M(H))` (a smuggling hold's `hiddenCapacity`).
+- Whole-hold total capacity: `C(H) + C_hid(H)` cargo units. Empty deck space, the declaration itself and hand-carried items contribute zero. Stacking checks cargo units and jobs taken, not cargo tonnage.
+- Ship capacity is the same sum over distinct installed modules, whether or not declared in a hold. If declarations overlap or repeat, each may describe the same physical module but those capacities are not additive; allocation cannot use that module twice. The ship totals count it once, as required by the [#99 capacity-contract note](https://github.com/gobha-me/apsis/issues/99#issuecomment-7347012333). The declaration is a grouping, not another installed component.
+
+**Mass formula and scope.** The existing Shipyard v4 rules (`shipyard/rules/apsis-rules-v4.json`) and `shipyard/src/import.cpp` use:
+
+- Installed hold-module dry mass: `sum(partMass(m) for m in M(H))`. It is included once in the ship's component mass. The declaration adds no separate dry mass; structural floor mass is already accounted for by the ship's structure mass.
+- Cargo load mass: `(loadedOrdinaryUnits + loadedHiddenUnits) * cargoMassPerUnit`. For a hold filled to fraction f of its capacity, this is `f * (C(H) + C_hid(H)) * cargoMassPerUnit`; at full capacity f = 1. For the whole ship, use the ship capacities without duplicate modules. The current v4 rules specify `cargoMassPerUnit = 1` tonne per unit. In particular, hidden cargo is not massless.
+- Whole-hold module-plus-load mass = `sum(partMass(m) for m in M(H)) + (loadedOrdinaryUnits + loadedHiddenUnits) * cargoMassPerUnit`. This is a subtotal of ship mass, not a separate charge for the declared space.
+- Ship dry mass = structure mass + component mass (including carried craft dry mass); loaded mass = dry mass + cargo load mass + jump fuel mass + sublight fuel mass + carried craft load mass. The #99 [0.5 implementation scope](https://github.com/gobha-me/apsis/issues/99#issuecomment-7284961461) requires space range to use **dry mass**, not loaded mass. Tonnage is relevant to in-atmosphere delivery (0.9), not the stacking limit.
+
+These equations express the approved module-only capacity rule and existing mass arithmetic; they do not claim that a new hold record format, per-hold export fields or the final Engine/Argus mass-model mapping has been implemented or approved. #99 remains the implementation issue (dependencies #88, #102, #104).
+
+**Hand-carry and special holds.** In 0.5 `handGoods = 0`, `handNotes = 1` (one zero-unit note) behind the `handcarry` switch. In 0.7 `handGoods = 2` cargo units for small lots or remnants, a switchable placeholder. Hand-carried goods are always visible to scans and never count toward `C` or `C_hid`. Ship 0.5 with `handcarry` off unless the ON/OFF comparison after #102 against all three #104 gates (smuggler ≥ 1.50×, zero calm strandings, reckless below its no-push line) leaves every gate value unchanged; record the comparison in the implementation PR. Parity is pending, not assumed. Special holds arrive in 0.7; the sole kind is `smuggling`. Under that rule contraband escapes a scan only inside a declared smuggling hold and within its module-derived `hiddenCapacity`. Other kinds wait until a job needs them.
+
+> **Agent: Arete** · 2026-12-02 ET · fun-pass. Weapons do nothing until combat (0.10), so the 0.5 builder should hide them or label them "no effect until 0.10"; a visible part that cannot matter is a false choice. Shields keep a real effect and stay. Source: Burgun; Elias, Garfield & Gutschera (dominated option). Fun-pass issues 3 and 4.
 
 ### 5.3 Jumps measured in jump units (`jumps`, SPEC B1) {#apsis.jumps.units}
 
@@ -288,7 +306,7 @@ Full detail and the band design are in section 6. The rules:
 
 - **One jump unit (J)** is the median lane length of the map: 12–16 map units on the curated seeds, median 14. v0.20's stock reach of 22 map units is about 1.4–1.8 J [SPEC B1; README L2].
 - **Fuel:** the tank holds N jumps; every jump uses one whatever its length. It refills only when docked, for cash (10 a jump), or as an advance from the delivery's pay (+25%), or as debt if neither. **Why:** a broke pilot is never stuck [SPEC B1; SPEC P; README L3].
-- **Drive rating is range in J** (0.5, 1.0, 1.5, 2.0, 3.0). **Mass scales it:** effective range = rating × reference mass (100) ÷ ship mass. A ship can push to 1.5× effective range, at rising risk [SPEC B1; SPEC P; README L3].
+- **Drive rating is range in J** (0.5, 1.0, 1.5, 2.0, 3.0). **Mass scales it:** effective range = rating × reference mass (100) ÷ ship dry mass (the #99 0.5 rule; see 5.2). A ship can push to 1.5× effective range, at rising risk [SPEC B1; SPEC P; README L3].
 - **Time:** universe time in proportion to length (2 days per J), twice that blind [SPEC B1; SPEC P; README L3].
 - **Why J instead of hops:** range, mass and drive choice become a real design space, and a lit beacon becomes a safety and time choice rather than a free refuel [SPEC scope; SPEC C6].
 - **`jumps` off = the v0.20 hop model** (built in layer 8): a hop is any pair of systems within 22 map units (+30% on a bigger drive), 2 + length ÷ 5 days (at most 7, doubled blind), no push and no cooldown, only blind hops spend fuel, no deep runs [SPEC B1; R8].
@@ -338,7 +356,7 @@ aliases: heat, wanted level, warrants
 - **Smuggling and spy jobs are issued by parties other than the station owner** by construction [SPEC B3].
   - **Why:** in v0.20, 103 of about 109 bold departures per career were the owner's own jobs and went unlogged, so only about 4% of smuggling was ever logged [SPEC B3; v020/README20.md].
 - **Target:** 25–50% of smuggling departures logged. Layer 8: 39.8–47.2% for five law styles (met); the double agent 66.2% on 491 departures (miss) [SPEC B3; e3e4_l8.txt; R8].
-- **Stealth has one role:** cargo in a hidden compartment is never found by a scan. A log is beaten only by a rendezvous, cover or a lost log. v0.20's stealth extras (faster heat fade, quieter arrival) are dropped [SPEC B3; SPEC F].
+- **Stealth has one role:** the archived sim treats cargo in a hidden compartment as scan-protected. For the 0.7 declared-hold rule, protection applies only to contraband within the declared smuggling hold’s module-derived `hiddenCapacity` (5.2); hand-carried goods are scan-visible. A log is beaten only by a rendezvous, cover or a lost log. v0.20's stealth extras (faster heat fade, quieter arrival) are dropped [SPEC B3; SPEC F].
 
 ### 5.7 Jobs, rendezvous, stacking and cover (`meet`, `stack`, `cover`, SPEC A19, B3, B4) {#apsis.rules.jobs}
 
@@ -683,7 +701,7 @@ Plotting skill varied alone (0 / 15 / 30, cap 30), every habit kept [R7; R8].
 
 ## 10. Gates and tests (for Argus) {#apsis.gates.tests}
 
-All gates pass at layer 8 except the E3 rows marked miss [R8]. Keep every gate, zip and digest as it stands [BRIEF-9].
+Archive evidence from layer 8 [R8]: the E3 misses and pathfinder native-speed miss are recorded below, along with other reported results. These are not gate results for the checked-in layer-4a tree; the layer-8 import is pending #102. Keep every gate, zip and digest as it stands [BRIEF-9].
 
 | Gate | Must hold | Layer 8 | Source |
 | --- | --- | --- | --- |
@@ -700,14 +718,27 @@ All gates pass at layer 8 except the E3 rows marked miss [R8]. Keep every gate, 
 | General war, 1,000 seeds | near v0.20 | 5.6% (v0.20 7.3%) | [R8] |
 | Speed, native | ≤ 5 ms per pilot-year | 2.79 / 2.90 / 6.71 (pathfinder over) | [R8] |
 
-**How to run them** (from the code tree) [HANDOFF §2]:
+**Archived layer-8 commands** [HANDOFF §2], preserved as evidence and not instructions to run against this checkout. The checked-in CMake entry point is `sim/`; its current `pilot_gates` does not recognize `layer8` and can fall through to the generic replay checks. After #102, verify the imported runner recognizes each mode before interpreting its output as that gate. In the archive's simulation directory:
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j2
-./gates.sh ; ./gates_l2.sh
-./build/pilot_gates ; ./build/pilot_gates law|endstates|bubbles|beacons|pockets|layer6|layer7|layer8|switches
-./build/pilot_gates digest      # compare with: node tools/run_wasm.mjs build/pilot_gates.wasm digest
-python3 tools/smugglers.py pilot_wide.json ; python3 tools/impound_gate.py pilot_wide.json
-python3 tools/deep.py pilot_wide.json pilot_l3.json ; python3 tools/consistency.py
+./gates.sh
+./gates_l2.sh
+./build/pilot_gates
+./build/pilot_gates law
+./build/pilot_gates endstates
+./build/pilot_gates bubbles
+./build/pilot_gates beacons
+./build/pilot_gates pockets
+./build/pilot_gates layer6
+./build/pilot_gates layer7
+./build/pilot_gates layer8
+./build/pilot_gates switches
+./build/pilot_gates digest
+node tools/run_wasm.mjs build/pilot_gates.wasm digest
+python3 tools/smugglers.py pilot_wide.json
+python3 tools/impound_gate.py pilot_wide.json
+python3 tools/deep.py pilot_wide.json pilot_l3.json
+python3 tools/consistency.py
 ```
 
 **Test rules for anything new** [HANDOFF §7]:
@@ -938,7 +969,7 @@ Reported honestly, as the briefs ask [BRIEF-9; BRIEF-9b].
 ## 16. Glossary {#apsis.glossary}
 
 - **J (jump unit):** the median lane length of the map [SPEC B1].
-- **Effective range:** drive rating × reference mass ÷ ship mass [SPEC B1].
+- **Effective range:** drive rating × reference mass ÷ ship dry mass [SPEC B1; #99 0.5 scope].
 - **Strain:** what the pilot pushes (past range, double jump, blind past the green limit), per mille [SPEC B1].
 - **Green / yellow / red:** the landing bands; green is clean, yellow costs days and damage, red also burns a jump of fuel [SPEC B1].
 - **Lock:** the jump skill check (the drifting-lock mini-game), or plotting skill for bots [SPEC B1].
@@ -965,4 +996,3 @@ Decided by Luna under delegation, 2026-11-30 [BRIEF-9]:
 5. Every number cites a REPORT, or the file it lives in and the originating REPORT (section 0).
 
 **Luna's recommended answers** (recorded as recommendations): E3 option (b); leave the range cliff and state it plainly; judgement and lock tiers later; keep `strandPushPct` 100; keep the reckless push habits and list them [BRIEF-9]. **Update, 2026-11-30:** Luna chose E3 option (b); E3 reads "can stack" and the 25% miss stays in section 12 with no tuning [Luna 2026-11-30]. Several of those recommendations are now standing rulings (2026-11-30): the range cliff is fine; `strandPushPct` stays at 100; reckless stays a money-loser.
-
