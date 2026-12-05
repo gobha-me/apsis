@@ -97,5 +97,82 @@ int main() {
                 initial.value->definition.at("derived"),
             "changed embedded rules must not affect recomputed direct totals");
   });
+  suite.run("#99 baseline: capacity comes from modules, not floor area", [&] {
+    auto source = blank();
+    source["loads"] = {{"cargo", 0}, {"jumpFuel", 0}, {"sublightFuel", 0}};
+    auto second_deck = source["decks"][0];
+    source["decks"].push_back(std::move(second_deck));
+    source["decks"][1]["name"] = "Second deck";
+    for (auto &deck : source["decks"])
+      for (int x = 0; x < 4; ++x)
+        for (int y = 0; y < 3; ++y)
+          deck["floors"][std::to_string(x) + "," + std::to_string(y)] = true;
+
+    // Design §5.2 documents existing import arithmetic; this is deliberately
+    // a planning blueprint, not a flight-ready design. Declared-hold grouping
+    // and its overlap rules are still implementation work in #99.
+    const auto check = [&](int ordinary, int hidden, double structure,
+                           double components) {
+      for (double fraction : {0.0, 0.25, 0.5, 1.0}) {
+        source["loads"]["cargo"] = fraction;
+        const auto imported =
+            import_definition(source.dump(), active, schema_set);
+        require(imported.ok(), "Valid load fraction must import");
+        const auto &derived = imported.value->definition.at("derived");
+        require(derived.at("cargo") == ordinary && derived.at("hidden") == hidden,
+                "Distinct ordinary and hidden capacities must not vary with fill");
+        const auto near = [&](const char *field, double expected) {
+          require(numerically_equal(derived.at(field).get<double>(), expected,
+                                    active),
+                  std::string(field) + " at load " + std::to_string(fraction) +
+                      ": expected " + std::to_string(expected) + ", got " +
+                      derived.at(field).dump());
+        };
+        near("structureMass", structure);
+        near("componentMass", components);
+        near("dryMass", structure + components);
+        // v4 uses 1 tonne per cargo unit; both kinds contribute load mass.
+        near("currentMass", structure + components +
+                                fraction * (ordinary + hidden));
+      }
+    };
+
+    // Twenty-four 0.15 t floor cells carry no cargo, even at full load.
+    check(0, 0, 3.6, 0);
+    source["decks"][1]["modules"].push_back(
+        {{"id", 1}, {"type", "hidden"}, {"x", 0}, {"y", 0}, {"r", 0}});
+    source["nextId"] = 2;
+    check(0, 10, 3.6, 4);
+
+    source["decks"][0]["modules"].push_back(
+        {{"id", 2}, {"type", "cargo"}, {"x", 0}, {"y", 0}, {"r", 0}});
+    source["nextId"] = 3;
+    check(10, 10, 3.6, 7);
+
+    // Same part type but a distinct module must contribute independently.
+    source["decks"][0]["modules"].push_back(
+        {{"id", 3}, {"type", "cargo"}, {"x", 2}, {"y", 0}, {"r", 0}});
+    source["nextId"] = 4;
+    check(20, 10, 3.6, 10);
+
+    source["decks"][0]["floors"]["4,0"] = true;
+    check(20, 10, 3.75, 10);
+
+    for (double fraction : {-0.01, 1.01}) {
+      source["loads"]["cargo"] = fraction;
+      const auto rejected = import_definition(source.dump(), active, schema_set);
+      require(!rejected.ok() && issue(rejected.issues, "schema_error", "/loads/cargo"),
+              "Out-of-range cargo fractions cannot produce mass totals");
+    }
+    source["loads"]["cargo"] = 1;
+
+    // A repeated physical ID is malformed input, not a second cargo module.
+    // This differs from allowed repeated hold declarations in the future format.
+    source["decks"][1]["modules"][0]["id"] = 2;
+    const auto duplicate = import_definition(source.dump(), active, schema_set);
+    require(!duplicate.ok() &&
+                issue(duplicate.issues, "invalid_id", "/decks/1/modules/0/id"),
+            "A duplicate physical module ID across decks must be rejected");
+  });
   return suite.finish();
 }
