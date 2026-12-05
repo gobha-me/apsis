@@ -3,6 +3,7 @@
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <stdexcept>
 
@@ -126,6 +127,12 @@ void check_semantics(const Json& r, std::vector<Issue>& issues) {
         for (const auto& [key, value] : r[section].items())
             if (value.get<double>() > safeInteger)
                 fail("/" + std::string(section) + "/" + key, "Rule exceeds the exact interoperable integer range.");
+    if constexpr (std::numeric_limits<std::size_t>::digits < std::numeric_limits<double>::digits) {
+        constexpr auto sizeLimit = static_cast<double>(std::numeric_limits<std::size_t>::max());
+        for (const auto key : {"maxDecks", "maxDeckName"})
+            if (r["limits"][key].get<double>() > sizeLimit)
+                fail("/limits/" + std::string(key), "Rule exceeds the supported size range.");
+    }
     if (r["limits"]["maxModuleId"].get<double>() >= safeInteger)
         fail("/limits/maxModuleId", "Module IDs must leave one exact integer for nextId.");
     if (r["grid"]["w"].get<double>() > safeInteger / r["grid"]["h"].get<double>())

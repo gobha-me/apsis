@@ -75,7 +75,7 @@ exact pending-F20 evaluations in DESIGN.md: those emit `pending_F20` and omit
 the values, including dependent values, without numeric substitutes. Blank
 sources use active defaults and retain their structural validation report.
 `blank_blueprint` throws `std::length_error` if generation would exceed 4096
-decks or 8 MiB of deck names in total.
+decks or 8 MiB of aggregate JSON-encoded deck-name content.
 
 See [CONTRACT.md](CONTRACT.md) for input, formula, migration, numeric comparison,
 and canonical serialization contracts. The five performance suites are listed

@@ -230,8 +230,10 @@ zero-thrust/no-drive values remain numeric results.
 
 `blank_blueprint(rules)` creates a ship using active defaults and minimum deck
 count. `blank_blueprint(rules, BlankType::station)` creates a station explicitly.
-Both throw `std::length_error` before allocating decks if generation would
-exceed 4096 decks or 8 MiB of UTF-8 deck names in total. These operational
+Both throw `std::length_error` before allocating generated labels if generation would
+exceed 4096 decks or 8 MiB of aggregate JSON-encoded deck-name content. The byte
+limit counts UTF-8 bytes, separators, decimal levels, and JSON escape expansion.
+These operational
 bounds apply only to blank generation.
 Serialize either with `canonical_json` and pass it to `perf`; no prior editor
 state is inherited. F20 does not reject these sources or Wayfarer Anchorage;
