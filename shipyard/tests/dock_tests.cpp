@@ -363,6 +363,47 @@ void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) 
   require_airlock_issue(warning, "unreachable_component", "warning", 5, clear_id);
   require(!has_issue(warning, "blocked_approach"),
           "The clear candidate satisfies every error-level structural rule");
+
+  // Demoting clearance instead allows the reachable blocked candidate to
+  // satisfy all error-level requirements, but cannot remove the ordinary
+  // unreachable-component error of the other aligned airlock.
+  data = docking_rules.data();
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto clearance_warning = load_rules(data.dump(), schema);
+  require(clearance_warning.ok(), "The active clearance warning must load");
+  const auto clearance_report =
+      dock_at_port(station, ship, *clearance_warning.value, schema);
+  require_port_checks(clearance_report, false, 2, "FAIL");
+  require_airlock_issue(clearance_report, "blocked_approach", "warning", 3, 4);
+  require_airlock_issue(clearance_report, "unreachable_component", "error", 5,
+                        clear_id);
+
+  // Both severities may be warnings; both distinct diagnostics remain, and
+  // neither is a hard failure. Host-only switches cannot suppress them.
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto both_warnings = load_rules(data.dump(), schema);
+  require(both_warnings.ok(), "Both structural warning rules must load");
+  const auto both = dock_at_port(station, ship, *both_warnings.value, schema);
+  require_port_checks(both, true, 2, "PASS");
+  require_airlock_issue(both, "blocked_approach", "warning", 3, 4);
+  require_airlock_issue(both, "unreachable_component", "warning", 5, clear_id);
+
+  for (const char host_check : {'b', 'd'}) {
+    DockOptions options;
+    disable(options, host_check);
+    const auto disabled =
+        dock_at_port(station, ship, *both_warnings.value, schema, options);
+    const auto &checks = disabled.at("data").at("checks");
+    require(disabled.at("pass") == true &&
+                disabled.at("data").at("pending") == false &&
+                checks.at(std::string(1, host_check)).at("status") == "DISABLED" &&
+                checks.at("a") == both.at("data").at("checks").at("a") &&
+                checks.at("c") == both.at("data").at("checks").at("c"),
+            "Host-only switches must preserve the visitor issues and alignment");
+    require_airlock_issue(disabled, "blocked_approach", "warning", 3, 4);
+    require_airlock_issue(disabled, "unreachable_component", "warning", 5,
+                          clear_id);
+  }
 }
 
 void ordinary_spare_airlock_fault(bool blocked, const RulesSnapshot &active,

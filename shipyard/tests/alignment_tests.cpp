@@ -280,6 +280,74 @@ int main() {
     outcome(run(host(), visitor, active, schema), false, 1, 1, 0, 0, 0);
     outcome(run(host(), blank(), active, schema), false, 0, 0, 0, 0, 0);
   });
+  suite.run("mixed candidates cannot combine their qualifying properties", [&] {
+    const auto station = host();
+    auto visitor = blank();
+    const auto add_airlock = [&](int x, int y, int rotation,
+                                 std::string_view interface = "") {
+      add_module(visitor, "airlock", x, y, rotation, interface);
+      fill_rectangle(visitor, x, y, 1, 1);
+    };
+    // Each candidate fails a different stage of the alignment check.
+    add_airlock(10, 9, 1, "cargo"); // Axial but incompatible.
+    add_airlock(10, 10, 0);        // Coincident but faces an adjacent floor.
+    fill_rectangle(visitor, 10, 11, 1, 1);
+    add_airlock(14, 10, 0);        // Same deck but too far.
+    add_airlock(11, 11, 0);        // Same deck but diagonal.
+    auto upper = ship(10, 10);
+    upper["decks"][0]["modules"][0]["id"] = visitor.at("nextId");
+    visitor["nextId"] = visitor.at("nextId").get<std::uint64_t>() + 1;
+    visitor["decks"].push_back(std::move(upper["decks"][0]));
+    // The upper candidate is coincident, compatible and exterior, but its
+    // deck cannot be borrowed from the distant or diagonal candidates.
+    const auto rejected = run(station, visitor, orthogonal, schema);
+    outcome(rejected, false, 5, 4, 3, 2, 0);
+
+    // An independently definite failure remains blocking when the docking
+    // diagnostic is a warning. Disabling (c) retains its measured details.
+    auto data = orthogonal.data();
+    data["validation"]["checks"]["docking"]["severity"] = "warning";
+    const auto warning_rules = changed_rules(data, schema);
+    const auto warning = run(station, visitor, warning_rules, schema);
+    const auto &matching = warning.at("data").at("checks").at("c");
+    require(matching == rejected.at("data").at("checks").at("c") &&
+                warning.at("status") == "FAIL" && warning.at("pass") == false &&
+                warning.at("data").at("pending") == false,
+            "Geometry decides the check independently of diagnostic severity");
+    const auto &issues = warning.at("issues");
+    const auto found = std::find_if(issues.begin(), issues.end(),
+                                    [](const Json &item) {
+      return item.at("code") == "dock_no_matching_airlock";
+    });
+    auto expected = port_policy_details();
+    expected.update({{"check", "c"}, {"interface", "standard"}});
+    require(found != issues.end() && found->at("severity") == "warning" &&
+                found->at("details") == expected &&
+                found->at("path") == "/visitor/blueprint/decks" &&
+                std::none_of(issues.begin(), issues.end(), [](const Json &item) {
+                  return item.at("severity") == "error";
+                }) && !has_issue(warning, "pending_F21"),
+            "The warning-only geometry failure has the complete policy details");
+    auto options = isolated();
+    options.matchingAirlock = false;
+    const auto disabled = dock(station.dump(), 0, 1, visitor.dump(),
+                               warning_rules, schema, options);
+    const auto &disabled_check = disabled.at("data").at("checks").at("c");
+    require(disabled.at("pass") == true &&
+                disabled.at("data").at("pending") == false &&
+                disabled_check.at("enabled") == false &&
+                disabled_check.at("status") == "DISABLED" &&
+                disabled_check.at("details") == matching.at("details") &&
+                !has_issue(disabled, "dock_no_matching_airlock") &&
+                !has_issue(disabled, "pending_F21"),
+            "Disabling matching suppresses the failure, not the measurements");
+
+    add_airlock(9, 10, 1); // A genuinely aligned, exterior standard candidate.
+    outcome(run(station, visitor, orthogonal, schema), true, 6, 5, 4, 3, 1);
+    auto &modules = visitor["decks"][0]["modules"];
+    std::reverse(modules.begin(), modules.end());
+    outcome(run(station, visitor, orthogonal, schema), true, 6, 5, 4, 3, 1);
+  });
   suite.run("disabled c suppresses only its own decision and finding", [&] {
     auto options = isolated();
     options.matchingAirlock = false;
