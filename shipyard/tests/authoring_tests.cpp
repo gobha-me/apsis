@@ -485,6 +485,22 @@ int main() {
             "An empty default label produces a level without a separator");
   });
 
+  suite.run("F05 small deck count limits reject an extra blank deck", [&] {
+    auto data = active.data();
+    data["limits"]["minDecks"] = 2;
+    data["limits"]["maxDecks"] = 3;
+    data["defaults"]["deckName"] = "É";
+    const auto bounded = changed_rules(data, schema);
+    const auto ship = blank_blueprint(bounded);
+    require(ship.at("decks").size() == 2 &&
+                ship.at("decks").back().at("name") == "É",
+            "Blank authoring accepts the configured deck count with UTF-8 names");
+
+    data["limits"]["minDecks"] = 4097;
+    data["limits"]["maxDecks"] = 4097;
+    rejected_blank(changed_rules(data, schema));
+  });
+
   suite.run("F20 authoring a blank retains structured pending omissions", [&] {
     const auto result =
         insert_deck(canonical_json(blank_blueprint(active)), 0, active, schema);
