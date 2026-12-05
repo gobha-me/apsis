@@ -156,9 +156,10 @@ Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
 Json blank_blueprint(const RulesSnapshot& rules, BlankType type, InputLimits limits) {
     const auto& active = rules.data();
     const auto& defaults = active.at("defaults");
-    const auto& limits = active.at("limits");
+    const auto& rule_limits = active.at("limits");
     constexpr std::size_t max_generated_decks = 4096;
-    const auto deck_count = limits.at("minDecks").get<std::size_t>();
+    constexpr std::size_t max_generated_name_bytes = 8 * 1024 * 1024;
+    const auto deck_count = rule_limits.at("minDecks").get<std::size_t>();
     if (deck_count > max_generated_decks)
         throw std::length_error("Blank blueprint exceeds the operational deck allocation limit.");
     Json decks = Json::array();
@@ -169,7 +170,8 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type, InputLimits lim
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
-    if (auto issue = regenerate_names(blueprint, rules, limits.maxBytes, false))
+    if (auto issue = regenerate_names(blueprint, rules,
+            std::min(limits.maxBytes, max_generated_name_bytes), false))
         throw std::length_error(issue->message);
     return blueprint;
 }
