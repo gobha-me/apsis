@@ -140,11 +140,24 @@ and measured details. `DockOptions.structural`, `.portReachability`,
 (c), and (d). With defaults, (a) includes all host/visitor structural issues.
 Disabling (b) also disables the selected target's crew-access finding inside
 (a); disabling (d) likewise disables that target's approach finding inside (a).
-Other modules retain their checks. Disabling (a) leaves (b) and (d) active.
-Visitor-airlock crew access and clearance are structural findings under (a), at
-the active `unreachable_component` and `blocked_approach` severities (v3: error).
-They are not duplicated under (c). This permits independent mutation evidence
-for each check without mocking. Disabled checks are explicit in the output.
+Other modules retain their ordinary structural checks. Disabling (a) leaves
+(b), (c), and (d) active.
+
+With (a) and (c) enabled for a port and at least one aligned candidate, (a)
+additionally requires at least one aligned visitor airlock to satisfy both
+error-level crew access and clearance requirements, using the active
+`unreachable_component` and `blocked_approach` severities (v3: error). If no aligned candidate meets all
+error-level requirements, (a) supplements missing error diagnostics. Missing
+warning-level diagnostics are added even when an aligned candidate meets all
+error-level requirements. These supplemental findings are deduplicated against
+ordinary structural findings by issue code and module path. A usable aligned
+spare never removes an ordinary structural finding or changes its severity.
+Disabling (c) suppresses only the alignment-specific supplemental findings
+within (a), not the ordinary visitor structural checks. Disabling (a)
+suppresses ordinary structural findings from the top-level issue list and
+prevents supplemental ones; (c) does not duplicate them. This permits independent mutation
+evidence for each check without mocking. Disabled checks are explicit in the
+output.
 
 **Resolved by Luna, under owner delegation 2026-11-23.** For ports, the
 visitor airlock's deck index must equal the port's deck index. Measure between

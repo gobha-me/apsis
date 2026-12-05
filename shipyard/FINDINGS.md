@@ -424,7 +424,11 @@ Ports have no size envelope and the API selects no visitor airlock. F18(a)–(d)
 have independent public switches, with selected-target access/approach rule
 families disabled consistently when (b)/(d) is disabled; defaults retain all
 structural faults. Visitor-airlock access and clearance remain structural
-findings at their active rule severities (v3 error).
+findings at their active rule severities (v3 error). With port matching enabled,
+check (a) also requires one aligned visitor candidate to meet both error-level
+access and clearance requirements; ordinary structural issues are retained
+even if a usable aligned spare exists. Disabling (c) suppresses only these
+alignment-specific supplemental findings within (a).
 Truncated carried-craft diagnostics retain the bounded collected issues and the
 root `issues_truncated` marker under the shared 128-issue cap. The resource
 failure is terminal: `validate` and `dock` return FAIL with `data: null`, matching
@@ -514,9 +518,10 @@ identified; no missing decks, geometry, or prototype image expectations are
 invented. No preview PNG/ZIP or prototype HTML is imported as a golden.
 
 Every rendered panel retains its blueprint index and name. This does not decide
-physical deck levels or hold numbering (F16). F11–F17, F19, F20, and F21 remain
-**Open for Luna, not guessed**. Unsupported holds remain pending through the
-existing validator, and rendering supplies no stand-in performance values.
+physical deck levels or hold numbering (F16). F11–F17, F19, F20, and hangar
+F21 remain **Open for Luna, not guessed**; port F03/F21 alignment is resolved
+above. Unsupported holds remain pending through the existing validator, and
+rendering supplies no stand-in performance values.
 
 ## Historical boundary notes preserved by the #63/#65 integration
 
