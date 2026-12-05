@@ -16,12 +16,14 @@ the request time limit (#52). Draft schemas describe shape; the loader then
 checks active catalogue references, grid coordinates, module IDs/nextId,
 rotations, interfaces, carry depth, and limits.
 C0 and DEL controls are rejected in labels/notes; no Unicode normalization
-occurs. F22's name-length counting and label trimming/fallback choices are
-**Open for Luna, not guessed**, with no value picked. The current loader's
-Unicode scalar-value counting and preservation of empty or whitespace-only
-labels without trimming or fallback are an **interim interpretation**. The
-prototype instead uses JavaScript UTF-16 length units and trims labels with a
-fallback. These differences are not a settled technical encoding contract.
+occurs. Blueprint names and ship/station defaults count extended grapheme
+clusters under active `technicalLimits.maxBlueprintNameCharacters` (bundled 80),
+including names in carried craft. Name counting is resolved by **Luna, under
+owner delegation 2026-11-23**. Vendored utf8proc 2.12.0 / Unicode 18.0.0
+supplies stateful UAX #29 segmentation. Generic JSON Schema `minLength` /
+`maxLength`, deck names, and migration notes still count Unicode scalar values.
+Grapheme counting preserves the original name bytes. F22 trim/fallback policy
+is separate from this contract and is tracked in #81 and #82.
 Integers accept mathematical integral JSON numbers, including
 1.0, within active bounds and the interoperable exact range.
 
@@ -697,10 +699,12 @@ document and 64 nested containers; callers can set `InputLimits`. These are
 library resource guards, not game limits or deployment sizing. Draft schemas
 describe shape; the loader then checks active catalogue references, grid
 coordinates, module IDs/nextId, rotations, interfaces, carry depth, and limits.
-Text limits count Unicode scalar values, consistent with JSON Schema length
-semantics; no Unicode normalization occurs. C0 and DEL controls are rejected
-in labels/notes. Integers accept mathematical integral JSON numbers, including
-1.0, within active bounds and the interoperable exact range.
+Blueprint names and ship/station defaults count extended grapheme clusters
+under the active name cap; deck names and migration notes count Unicode scalar
+values, consistent with JSON Schema length semantics. No Unicode normalization
+occurs. C0 and DEL controls are rejected in labels/notes. Integers accept
+mathematical integral JSON numbers, including 1.0, within active bounds and the
+interoperable exact range.
 
 All fifteen named formulas must exist. Numbers, per-formula variables, and
 operator arrays form the entire expression format. Operators: add/mul take
