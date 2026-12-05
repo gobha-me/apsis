@@ -388,9 +388,35 @@ void ordinary_spare_airlock_fault(bool blocked, const RulesSnapshot &active,
           "Ordinary validation reports the faulty airlock and accepts the spare");
 
   const auto docked = dock_at_port(station, ship, active, schema);
-  require_port_checks(docked, true, 2, "PASS");
-  require(!has_issue(docked, code, fault_path),
-          "The usable aligned spare supersedes the ordinary candidate error");
+  require_port_checks(docked, false, 2, "FAIL");
+  require_airlock_issue(docked, code, "error", 3, 4);
+  const auto ordinary = std::find_if(
+      standalone.at("issues").begin(), standalone.at("issues").end(),
+      [&](const Json &item) {
+        return item.at("code") == code &&
+               item.at("path") == "/blueprint/decks/0/modules/3";
+      });
+  require(ordinary != standalone.at("issues").end(),
+          "The standalone structural error is the regression oracle");
+  auto expected = *ordinary;
+  expected["path"] = fault_path;
+  const auto &structural =
+      docked.at("data").at("checks").at("a").at("details").at("structuralIssues");
+  require(std::find(structural.begin(), structural.end(), expected) !=
+              structural.end() &&
+              std::find(docked.at("issues").begin(), docked.at("issues").end(),
+                        expected) != docked.at("issues").end(),
+          "An aligned spare cannot delete or replace an ordinary finding");
+
+  // Reverse the relative order of the usable and faulty aligned candidates.
+  // The fault follows the original module ID to its new array index.
+  auto reordered = ship;
+  auto &modules = reordered["decks"][0]["modules"];
+  const auto new_index = modules.size() - 1;
+  std::swap(modules[3], modules[new_index]);
+  const auto reordered_report = dock_at_port(station, reordered, active, schema);
+  require_port_checks(reordered_report, false, 2, "FAIL");
+  require_airlock_issue(reordered_report, code, "error", new_index, 4);
 
   DockOptions options;
   options.matchingAirlock = false;
@@ -398,9 +424,18 @@ void ordinary_spare_airlock_fault(bool blocked, const RulesSnapshot &active,
   const auto &checks = disabled.at("data").at("checks");
   require(disabled.at("pass") == false &&
               checks.at("a").at("status") == "FAIL" &&
-              checks.at("c").at("status") == "DISABLED",
-          "Disabling matching restores the ordinary candidate error");
+              checks.at("c").at("status") == "DISABLED" &&
+              checks.at("a") == docked.at("data").at("checks").at("a") &&
+              disabled.at("issues") == docked.at("issues"),
+          "Disabling matching must not change ordinary structural findings");
   require_airlock_issue(disabled, code, "error", 3, 4);
+
+  options = {};
+  options.structural = false;
+  const auto no_structure = dock_at_port(station, ship, active, schema, options);
+  require_port_checks(no_structure, true, 2, "DISABLED");
+  require(!has_issue(no_structure, code),
+          "Only disabling structural suppresses the ordinary visitor error");
 
   auto warning_data = active.data();
   warning_data["validation"]["checks"][code]["severity"] = "warning";
@@ -441,6 +476,33 @@ void port_airlock_without_command(const RulesSnapshot &active,
       dock_at_port(orthogonal_station(), ship, docking_rules, schema);
   require_port_checks(report, false, 1, "FAIL");
   require_airlock_issue(report, "unreachable_component", "error", 2, 4);
+
+  DockOptions options;
+  options.structural = false;
+  const auto no_structure = dock_at_port(orthogonal_station(), ship,
+                                         docking_rules, schema, options);
+  require_port_checks(no_structure, true, 1, "DISABLED");
+  require(!has_issue(no_structure, "unreachable_component"),
+          "The supplemental access error belongs exclusively to structural");
+
+  options = {};
+  options.matchingAirlock = false;
+  const auto no_matching = dock_at_port(orthogonal_station(), ship,
+                                        docking_rules, schema, options);
+  const auto &checks = no_matching.at("data").at("checks");
+  require(no_matching.at("pass") == true &&
+              checks.at("a").at("status") == "PASS" &&
+              checks.at("c").at("status") == "DISABLED" &&
+              !has_issue(no_matching, "unreachable_component"),
+          "Disabling port matching removes only its supplemental access rule");
+
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The supplemental access warning rule loads");
+  const auto warning = dock_at_port(orthogonal_station(), ship,
+                                    *warning_rules.value, schema);
+  require_port_checks(warning, true, 1, "PASS");
+  require_airlock_issue(warning, "unreachable_component", "warning", 2, 4);
 }
 } // namespace
 
@@ -559,9 +621,9 @@ int main(int argc, char **argv) {
             [&] { spare_airlock_alignment_boundary(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
-  suite.run("aligned spare can substitute for an ordinarily blocked airlock",
+  suite.run("aligned spare preserves an ordinarily blocked airlock error",
             [&] { ordinary_spare_airlock_fault(true, active, schema); });
-  suite.run("aligned spare can substitute for an ordinarily unreachable airlock",
+  suite.run("aligned spare preserves an ordinarily unreachable airlock error",
             [&] { ordinary_spare_airlock_fault(false, active, schema); });
   suite.run("aligned port airlock requires access without a command station",
             [&] { port_airlock_without_command(active, schema); });
