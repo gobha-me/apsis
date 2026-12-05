@@ -50,9 +50,11 @@ int main() {
   Suite suite;
 
   suite.run("K05 matching airlock must face exterior rather than floor", [&] {
-    const auto baseline = dock_at_port(station(), visitor(), active, schema);
+    const auto station = orthogonal_station();
+    const auto rules = orthogonal_rules(active, schema);
+    const auto baseline = dock_at_port(station, aligned_visitor(), rules, schema);
     require(baseline.at("data").at("checks").at("c").at("status") ==
-                "PENDING" &&
+                "PASS" &&
                 baseline.at("data")
                         .at("checks")
                         .at("c")
@@ -61,7 +63,8 @@ int main() {
             "baseline visitor must have one compatible exterior airlock");
     auto inward = visitor();
     inward["decks"][0]["floors"]["1,5"] = true;
-    const auto report = dock_at_port(station(), inward, active, schema);
+    const auto report =
+        dock_at_port(station, aligned_visitor(std::move(inward)), rules, schema);
     const auto &check = report.at("data").at("checks").at("c");
     require(check.at("status") == "FAIL" &&
                 check.at("details").at("airlockCount") == 1 &&
@@ -135,14 +138,14 @@ int main() {
   });
 
   suite.run("K14 failed docking checks block even at warning severity", [&] {
-    auto changed = active.data();
+    auto changed = orthogonal_rules(active, schema).data();
     changed["validation"]["checks"]["docking"]["severity"] = "warning";
     auto loaded = load_rules(changed.dump(), schema);
     require(loaded.ok(), "warning docking severity must load as real rules");
-    auto ship = visitor();
+    auto ship = aligned_visitor();
     ship["decks"][0]["modules"][3]["interface"] = "cargo";
     const auto report =
-        dock_at_port(station(), ship, *loaded.value, schema);
+        dock_at_port(orthogonal_station(), ship, *loaded.value, schema);
     require(has_issue(report, "dock_no_matching_airlock"),
             "the compatible-interface check must detect the authored fault");
     require(std::all_of(report.at("issues").begin(), report.at("issues").end(),
@@ -165,6 +168,7 @@ int main() {
     const auto report =
         dock(anchorage.dump(), 1, 15, skiff.dump(), active, schema);
     const auto &hangar = report.at("data").at("hangar");
+    const auto &matching = report.at("data").at("checks").at("c");
     require(hangar.at("visitorWidthM") == 6 &&
                 hangar.at("visitorLengthM") == 10 &&
                 hangar.at("maxWidthM") == 10 &&
@@ -174,7 +178,73 @@ int main() {
                 !has_issue(report, "pending_F19") &&
                 has_issue(report, "pending_F21"),
             "definite unrotated fit must leave only alignment uncertified");
+    require(matching.at("status") == "PENDING" &&
+                matching.at("details") == Json{{"airlockCount", 1},
+                                               {"compatibleInterfaceCount", 1},
+                                               {"exteriorOutwardCount", 1}},
+            "hangar alignment stays pending with its candidate counts");
   });
+
+  suite.run(
+      "fitting hangar rejects an incompatible airlock only with c enabled",
+      [&] {
+        auto ship = skiff.at("blueprint");
+        auto &modules = ship.at("decks").at(0).at("modules");
+        const auto airlock = std::find_if(
+            modules.begin(), modules.end(),
+            [](const Json &module) { return module.at("type") == "airlock"; });
+        require(airlock != modules.end(), "Skiff must have a visitor airlock");
+        (*airlock)["interface"] = "cargo";
+        require(validate(ship.dump(), active, schema).at("pass") == true,
+                "Changing the interface preserves Skiff structure");
+
+        const auto failed =
+            dock(anchorage.dump(), 1, 15, ship.dump(), active, schema);
+        const auto &data = failed.at("data");
+        const auto &hangar = data.at("hangar");
+        const auto &checks = data.at("checks");
+        const auto &matching = checks.at("c");
+        const Json counts = {{"airlockCount", 1},
+                             {"compatibleInterfaceCount", 0},
+                             {"exteriorOutwardCount", 0}};
+        require(hangar.at("widthLengthFit") == true &&
+                    hangar.at("deckCountFits") == true &&
+                    checks.at("a").at("status") == "PASS" &&
+                    checks.at("b").at("status") == "PASS" &&
+                    checks.at("d").at("status") == "PASS",
+                "Skiff fits the hangar and passes the other docking checks");
+        require(failed.at("pass") == false && data.at("pending") == false &&
+                    matching.at("enabled") == true &&
+                    matching.at("status") == "FAIL" &&
+                    matching.at("details") == counts &&
+                    !has_issue(failed, "pending_F21"),
+                "The incompatible airlock causes a definite hangar failure");
+        const auto &issues = failed.at("issues");
+        const auto issue =
+            std::find_if(issues.begin(), issues.end(), [](const Json &item) {
+              return item.at("code") == "dock_no_matching_airlock";
+            });
+        require(issue != issues.end() && issue->at("severity") == "error" &&
+                    issue->at("path") == "/visitor/blueprint/decks" &&
+                    issue->at("details") ==
+                        Json{{"check", "c"}, {"interface", "standard"}},
+                "The hangar reports its matching error and required interface");
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled =
+            dock(anchorage.dump(), 1, 15, ship.dump(), active, schema, options);
+        const auto &disabled_data = disabled.at("data");
+        const auto &disabled_matching = disabled_data.at("checks").at("c");
+        require(disabled.at("pass") == true &&
+                    disabled_data.at("pending") == false &&
+                    disabled_data.at("hangar") == hangar &&
+                    disabled_matching.at("enabled") == false &&
+                    disabled_matching.at("status") == "DISABLED" &&
+                    disabled_matching.at("details") == counts &&
+                    !has_issue(disabled, "dock_no_matching_airlock"),
+                "Disabling c clears the only fault and preserves hangar fit");
+      });
 
   suite.run("S2 only a fit requiring rotation remains pending_F19", [&] {
     const auto narrow = with_hangar_limits(active, schema, 12, 8);

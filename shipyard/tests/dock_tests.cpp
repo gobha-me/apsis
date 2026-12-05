@@ -15,7 +15,7 @@ struct Fault {
 };
 
 Fault fault(char check) {
-  Fault result{check, "", "", station(), visitor()};
+  Fault result{check, "", "", orthogonal_station(), visitor()};
   switch (check) {
   case 'a':
     // The microreactor remains present but its one-cell footprint lacks floor.
@@ -26,8 +26,8 @@ Fault fault(char check) {
   case 'b':
     // Ring the nonwalkable port with nonwalkable seats. Every seat has crew
     // access from outside the ring; the port alone has none.
-    for (const auto &[x, y] : std::array<std::pair<int, int>, 6>{
-             {{5, 10}, {5, 11}, {8, 10}, {8, 11}, {6, 9}, {7, 9}}})
+    for (const auto &[x, y] :
+         std::array<std::pair<int, int>, 3>{{{5, 11}, {7, 11}, {6, 10}}})
       add_module(result.host, "shuttleSeats", x, y);
     result.code = "dock_port_unreachable";
     result.path = "/host/blueprint/decks/0/modules/4";
@@ -50,6 +50,7 @@ Fault fault(char check) {
   default:
     throw std::runtime_error("Unknown F18 check");
   }
+  result.ship = aligned_visitor(std::move(result.ship));
   return result;
 }
 
@@ -104,7 +105,7 @@ void paired_mutation(char check, const RulesSnapshot &active,
       require(entry.at("status") == "DISABLED",
               "The disabled check must report DISABLED");
     else
-      require(entry.at("status") == (letter == 'c' ? "PENDING" : "PASS"),
+      require(entry.at("status") == "PASS",
               "Other checks must have no fault in the mutation fixture");
   }
   if (check == 'b' || check == 'd') {
@@ -119,14 +120,10 @@ void paired_mutation(char check, const RulesSnapshot &active,
                   input.path),
         "Default (a) must retain the selected target's structural finding");
   }
-  if (check == 'c')
-    require(disabled.at("pass") == true &&
-                disabled.at("data").at("pending") == false,
-            "The interface fault is the only reason this noncandidate fails");
-  else
-    require(disabled.at("pass") == false && has_issue(disabled, "pending_F21"),
-            "A missed fault must not guess a certified alignment while F21 is "
-            "open");
+  require(disabled.at("pass") == true &&
+              disabled.at("data").at("pending") == false &&
+              !has_issue(disabled, "pending_F21"),
+          "Disabling the sole fault certifies the independently aligned control");
 }
 
 void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
@@ -145,16 +142,17 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
          std::array<std::pair<int, int>, 3>{{{2, 4}, {2, 6}, {3, 5}}})
       add_module(ship, "shuttleSeats", x, y);
   }
+  ship = aligned_visitor(std::move(ship));
   const std::string_view code =
       blocked ? "blocked_approach" : "unreachable_component";
   const std::string_view path = "/visitor/blueprint/decks/0/modules/3";
-  const auto report = dock_at_port(station(), ship, active, schema);
+  const auto station = orthogonal_station();
+  const auto report = dock_at_port(station, ship, active, schema);
   require(has_issue(report, code, path),
           "Visitor airlock access and clearance must be structural findings");
   require(report.at("data").at("checks").at("a").at("status") == "FAIL" &&
-              report.at("data").at("checks").at("c").at("status") == "PENDING",
-          "Visitor airlock faults belong to (a), with compatible candidates "
-          "pending in (c)");
+              report.at("data").at("checks").at("c").at("status") == "PASS",
+          "Visitor airlock faults belong to (a), with aligned candidates in (c)");
   for (const auto &item : report.at("issues"))
     if (item.at("code") == code && item.at("path") == path)
       require(
@@ -164,10 +162,10 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
           "Visitor access/clearance uses the active structural error severity");
   DockOptions options;
   options.structural = false;
-  const auto disabled = dock_at_port(station(), ship, active, schema, options);
+  const auto disabled = dock_at_port(station, ship, active, schema, options);
   require(
       !has_issue(disabled, code) &&
-          disabled.at("data").at("checks").at("c").at("status") == "PENDING",
+          disabled.at("data").at("checks").at("c").at("status") == "PASS",
       "(c) must not duplicate visitor access/clearance when (a) is disabled");
   options = {};
   if (blocked)
@@ -175,7 +173,7 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
   else
     options.portReachability = false;
   const auto target_disabled =
-      dock_at_port(station(), ship, active, schema, options);
+      dock_at_port(station, ship, active, schema, options);
   require(has_issue(target_disabled, code, path) &&
               target_disabled.at("data").at("checks").at("a").at("status") ==
                   "FAIL",
@@ -187,9 +185,9 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
   const auto warning_rules = load_rules(changed_rules.dump(), schema);
   require(warning_rules.ok(), "An active structural warning rule must load");
   const auto warning =
-      dock_at_port(station(), ship, *warning_rules.value, schema);
+      dock_at_port(station, ship, *warning_rules.value, schema);
   require(warning.at("data").at("checks").at("a").at("status") == "PASS" &&
-              warning.at("data").at("checks").at("c").at("status") == "PENDING",
+              warning.at("data").at("checks").at("c").at("status") == "PASS",
           "Rule-defined visitor warnings must not become errors or c failures");
   require(has_issue(warning, code, path),
           "Warning must preserve the precise finding");
@@ -198,12 +196,361 @@ void structural_airlock_fault(bool blocked, const RulesSnapshot &active,
       require(item.at("severity") == "warning",
               "Active severity must be honored");
 }
+
+RulesSnapshot airlock_without_part_clearance(const RulesSnapshot &active,
+                                             const SchemaSet &schema) {
+  auto data = active.data();
+  for (auto &part : data.at("parts"))
+    if (part.at("id") == "airlock")
+      part["clearApproach"] = false;
+  auto loaded = load_rules(data.dump(), schema);
+  require(loaded.ok(), "The rules can omit the part-level clearance check");
+  return std::move(*loaded.value);
+}
+
+Json blocked_port_visitor() {
+  auto ship = visitor();
+  // A connected spur crosses the first airlock's y=5 approach at x=0.
+  // The immediately outward cell (1,5) and the y=7 and y=8 approaches stay open.
+  fill_rectangle(ship, 0, 3, 2, 1);
+  fill_rectangle(ship, 0, 4, 1, 2);
+  return ship;
+}
+
+void require_port_checks(const Json &report, bool pass, std::size_t aligned,
+                         std::string_view structural_status) {
+  const auto &data = report.at("data");
+  const auto &checks = data.at("checks");
+  require(report.at("pass") == pass &&
+              report.at("status") == (pass ? "PASS" : "FAIL") &&
+              data.at("pending") == false,
+          "Port docking has a definite outcome");
+  const auto &alignment = checks.at("c");
+  require(checks.at("a").at("status") == structural_status &&
+              checks.at("b").at("status") == "PASS" &&
+              alignment.at("status") == "PASS" &&
+              alignment.at("details").at("alignedAirlockCount") == aligned &&
+              checks.at("d").at("status") == "PASS" &&
+              !has_issue(report, "dock_no_matching_airlock"),
+          "The structural outcome is independent of alignment and host checks");
+}
+
+void require_airlock_issue(const Json &report, std::string_view code,
+                           std::string_view severity, std::size_t index,
+                           std::uint64_t id) {
+  const auto path =
+      "/visitor/blueprint/decks/0/modules/" + std::to_string(index);
+  const Json details = {{"deck", 0}, {"moduleId", id},
+                        {"rule", "/validation/checks/" + std::string(code)}};
+  const auto &check = report.at("data").at("checks").at("a");
+  const auto &structural = check.at("details").at("structuralIssues");
+  const auto matches = [&](const Json &item) {
+    return item.at("code") == code && item.at("path") == path;
+  };
+  for (const Json *issues : {&report.at("issues"), &structural}) {
+    const auto found = std::find_if(issues->begin(), issues->end(), matches);
+    require(found != issues->end() &&
+                std::count_if(issues->begin(), issues->end(), matches) == 1 &&
+                found->at("severity") == severity &&
+                found->at("details") == details,
+            "Expected one structural finding for " + std::string(code) +
+                " at " + path);
+  }
+}
+
+void spare_airlock_alignment_boundary(const RulesSnapshot &active,
+                                      const SchemaSet &schema) {
+  const auto docking_rules = airlock_without_part_clearance(active, schema);
+  const auto station = orthogonal_station();
+  auto ship = blocked_port_visitor();
+  add_module(ship, "airlock", 2, 8, 1); // Translates to (6,13), two cells away.
+  ship = aligned_visitor(std::move(ship));
+  const auto standalone = validate(ship.dump(), docking_rules, schema);
+  require(standalone.at("pass") == true &&
+              !has_issue(standalone, "blocked_approach"),
+          "The clear spare airlock satisfies standalone structural validation");
+
+  const auto blocked = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(blocked, false, 1, "FAIL");
+  require_airlock_issue(blocked, "blocked_approach", "error", 3, 4);
+
+  DockOptions options;
+  options.structural = false;
+  const auto disabled =
+      dock_at_port(station, ship, docking_rules, schema, options);
+  require_port_checks(disabled, true, 1, "DISABLED");
+  require(!has_issue(disabled, "blocked_approach"),
+          "Disabling structural validation suppresses the added finding");
+
+  options = {};
+  options.matchingAirlock = false;
+  const auto matching_disabled =
+      dock_at_port(station, ship, docking_rules, schema, options);
+  const auto &disabled_checks = matching_disabled.at("data").at("checks");
+  require(
+      matching_disabled.at("pass") == true &&
+          matching_disabled.at("data").at("pending") == false &&
+          disabled_checks.at("a").at("status") == "PASS" &&
+          disabled_checks.at("b").at("status") == "PASS" &&
+          disabled_checks.at("c").at("enabled") == false &&
+          disabled_checks.at("c").at("status") == "DISABLED" &&
+          disabled_checks.at("d").at("status") == "PASS" &&
+          !has_issue(matching_disabled, "blocked_approach"),
+      "Disabling matching suppresses the alignment-specific clearance finding");
+  const auto ordinary_structure =
+      dock_at_port(station, ship, active, schema, options);
+  require(ordinary_structure.at("pass") == false &&
+              ordinary_structure.at("data").at("checks").at("a").at("status") ==
+                  "FAIL",
+          "Disabling matching preserves the ordinary visitor clearance check");
+  require_airlock_issue(ordinary_structure, "blocked_approach", "error", 3, 4);
+
+  ship["decks"][0]["modules"].back()["y"] = 12; // One cell from the port.
+  const auto reachable_spare = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(reachable_spare, true, 2, "PASS");
+  require(!has_issue(reachable_spare, "blocked_approach"),
+          "The later aligned airlock supplies both crew access and clearance");
+
+  auto data = docking_rules.data();
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The active clearance warning must load");
+  const auto warning =
+      dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, "blocked_approach", "warning", 3, 4);
+
+  // Changing only the spare's interface leaves standalone structure valid.
+  ship["decks"][0]["modules"].back()["interface"] = "cargo";
+  require(validate(ship.dump(), docking_rules, schema).at("pass") == true,
+          "The cargo spare remains structurally usable");
+  const auto wrong_interface = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(wrong_interface, false, 1, "FAIL");
+  require_airlock_issue(wrong_interface, "blocked_approach", "error", 3, 4);
+
+  auto cargo_station = station;
+  cargo_station["decks"][0]["modules"].back()["interface"] = "cargo";
+  const auto cargo_match = dock_at_port(cargo_station, ship, docking_rules, schema);
+  require_port_checks(cargo_match, true, 1, "PASS");
+  require(!has_issue(cargo_match, "blocked_approach"),
+          "A cargo port can use the clear cargo airlock at the same position");
+}
+
+void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) {
+  const auto docking_rules = airlock_without_part_clearance(active, schema);
+  auto ship = blocked_port_visitor();
+  const auto clear_id = add_module(ship, "airlock", 2, 7, 1);
+  // The clear airlock is one cell from the port but has three sealed inner
+  // neighbors. The right-side spare has both qualities and is out of range.
+  add_module(ship, "shuttleSeats", 2, 6);
+  add_module(ship, "shuttleSeats", 2, 8);
+  add_module(ship, "shuttleSeats", 3, 7);
+  add_module(ship, "airlock", 11, 5, 3);
+  ship = aligned_visitor(std::move(ship));
+
+  const auto station = orthogonal_station();
+  const auto split = dock_at_port(station, ship, docking_rules, schema);
+  require_port_checks(split, false, 2, "FAIL");
+  require_airlock_issue(split, "unreachable_component", "error", 5, clear_id);
+  require_airlock_issue(split, "blocked_approach", "error", 3, 4);
+
+  auto data = docking_rules.data();
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The active reachability warning must load");
+  const auto warning = dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, "unreachable_component", "warning", 5, clear_id);
+  require(!has_issue(warning, "blocked_approach"),
+          "The clear candidate satisfies every error-level structural rule");
+
+  // Demoting clearance instead allows the reachable blocked candidate to
+  // satisfy all error-level requirements, but cannot remove the ordinary
+  // unreachable-component error of the other aligned airlock.
+  data = docking_rules.data();
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto clearance_warning = load_rules(data.dump(), schema);
+  require(clearance_warning.ok(), "The active clearance warning must load");
+  const auto clearance_report =
+      dock_at_port(station, ship, *clearance_warning.value, schema);
+  require_port_checks(clearance_report, false, 2, "FAIL");
+  require_airlock_issue(clearance_report, "blocked_approach", "warning", 3, 4);
+  require_airlock_issue(clearance_report, "unreachable_component", "error", 5,
+                        clear_id);
+
+  // Both severities may be warnings; both distinct diagnostics remain, and
+  // neither is a hard failure. Host-only switches cannot suppress them.
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto both_warnings = load_rules(data.dump(), schema);
+  require(both_warnings.ok(), "Both structural warning rules must load");
+  const auto both = dock_at_port(station, ship, *both_warnings.value, schema);
+  require_port_checks(both, true, 2, "PASS");
+  require_airlock_issue(both, "blocked_approach", "warning", 3, 4);
+  require_airlock_issue(both, "unreachable_component", "warning", 5, clear_id);
+
+  for (const char host_check : {'b', 'd'}) {
+    DockOptions options;
+    disable(options, host_check);
+    const auto disabled =
+        dock_at_port(station, ship, *both_warnings.value, schema, options);
+    const auto &checks = disabled.at("data").at("checks");
+    require(disabled.at("pass") == true &&
+                disabled.at("data").at("pending") == false &&
+                checks.at(std::string(1, host_check)).at("status") == "DISABLED" &&
+                checks.at("a") == both.at("data").at("checks").at("a") &&
+                checks.at("c") == both.at("data").at("checks").at("c"),
+            "Host-only switches must preserve the visitor issues and alignment");
+    require_airlock_issue(disabled, "blocked_approach", "warning", 3, 4);
+    require_airlock_issue(disabled, "unreachable_component", "warning", 5,
+                          clear_id);
+  }
+}
+
+void ordinary_spare_airlock_fault(bool blocked, const RulesSnapshot &active,
+                                 const SchemaSet &schema) {
+  auto ship = blocked ? blocked_port_visitor() : visitor();
+  if (!blocked) {
+    add_module(ship, "shuttleSeats", 2, 4);
+    add_module(ship, "shuttleSeats", 2, 6);
+    add_module(ship, "shuttleSeats", 3, 5);
+  }
+  add_module(ship, "airlock", 2, 7, 1);
+  ship = aligned_visitor(std::move(ship));
+
+  const std::string_view code =
+      blocked ? "blocked_approach" : "unreachable_component";
+  constexpr std::string_view fault_path =
+      "/visitor/blueprint/decks/0/modules/3";
+  const auto station = orthogonal_station();
+  const auto standalone = validate(ship.dump(), active, schema);
+  require(standalone.at("pass") == false &&
+              has_issue(standalone, code, "/blueprint/decks/0/modules/3") &&
+              !has_issue(standalone, "missing_airlock"),
+          "Ordinary validation reports the faulty airlock and accepts the spare");
+
+  const auto docked = dock_at_port(station, ship, active, schema);
+  require_port_checks(docked, false, 2, "FAIL");
+  require_airlock_issue(docked, code, "error", 3, 4);
+  const auto ordinary = std::find_if(
+      standalone.at("issues").begin(), standalone.at("issues").end(),
+      [&](const Json &item) {
+        return item.at("code") == code &&
+               item.at("path") == "/blueprint/decks/0/modules/3";
+      });
+  require(ordinary != standalone.at("issues").end(),
+          "The standalone structural error is the regression oracle");
+  auto expected = *ordinary;
+  expected["path"] = fault_path;
+  const auto &structural =
+      docked.at("data").at("checks").at("a").at("details").at("structuralIssues");
+  require(std::find(structural.begin(), structural.end(), expected) !=
+              structural.end() &&
+              std::find(docked.at("issues").begin(), docked.at("issues").end(),
+                        expected) != docked.at("issues").end(),
+          "An aligned spare cannot delete or replace an ordinary finding");
+
+  // Reverse the relative order of the usable and faulty aligned candidates.
+  // The fault follows the original module ID to its new array index.
+  auto reordered = ship;
+  auto &modules = reordered["decks"][0]["modules"];
+  const auto new_index = modules.size() - 1;
+  std::swap(modules[3], modules[new_index]);
+  const auto reordered_report = dock_at_port(station, reordered, active, schema);
+  require_port_checks(reordered_report, false, 2, "FAIL");
+  require_airlock_issue(reordered_report, code, "error", new_index, 4);
+
+  DockOptions options;
+  options.matchingAirlock = false;
+  const auto disabled = dock_at_port(station, ship, active, schema, options);
+  const auto &checks = disabled.at("data").at("checks");
+  require(disabled.at("pass") == false &&
+              checks.at("a").at("status") == "FAIL" &&
+              checks.at("c").at("status") == "DISABLED" &&
+              checks.at("a") == docked.at("data").at("checks").at("a") &&
+              disabled.at("issues") == docked.at("issues"),
+          "Disabling matching must not change ordinary structural findings");
+  require_airlock_issue(disabled, code, "error", 3, 4);
+
+  options = {};
+  options.structural = false;
+  const auto no_structure = dock_at_port(station, ship, active, schema, options);
+  require_port_checks(no_structure, true, 2, "DISABLED");
+  require(!has_issue(no_structure, code),
+          "Only disabling structural suppresses the ordinary visitor error");
+
+  auto warning_data = active.data();
+  warning_data["validation"]["checks"][code]["severity"] = "warning";
+  const auto warning_rules = load_rules(warning_data.dump(), schema);
+  require(warning_rules.ok(), "The ordinary airlock warning must load");
+  const auto warning = dock_at_port(station, ship, *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, code, "warning", 3, 4);
+
+  // The faulty airlock stays within one cell; its interface excludes it from
+  // matching. The usable standard spare still aligns and the cargo fault stays.
+  auto wrong_interface = ship;
+  wrong_interface["decks"][0]["modules"][3]["interface"] = "cargo";
+  const auto unrelated = dock_at_port(station, wrong_interface, active, schema);
+  require_port_checks(unrelated, false, 1, "FAIL");
+  require_airlock_issue(unrelated, code, "error", 3, 4);
+}
+
+void port_airlock_without_command(const RulesSnapshot &active,
+                                  const SchemaSet &schema) {
+  auto data = active.data();
+  data["validation"]["requiredSystems"]["ship"] =
+      Json::array({"reactor", "lifeSupport", "engine"});
+  data["validation"]["requiredAirlock"]["ship"] = false;
+  const auto optional_command = load_rules(data.dump(), schema);
+  require(optional_command.ok(), "Rules allowing an uncrewed visitor must load");
+
+  auto ship = aligned_visitor();
+  auto &modules = ship["decks"][0]["modules"];
+  modules.erase(modules.begin()); // Remove the cockpit; the airlock keeps ID 4.
+  const auto &docking_rules = *optional_command.value;
+  const auto standalone = validate(ship.dump(), docking_rules, schema);
+  require(standalone.at("pass") == true &&
+              !has_issue(standalone, "unreachable_component"),
+          "Ordinary validation permits this visitor without a command station");
+
+  const auto report =
+      dock_at_port(orthogonal_station(), ship, docking_rules, schema);
+  require_port_checks(report, false, 1, "FAIL");
+  require_airlock_issue(report, "unreachable_component", "error", 2, 4);
+
+  DockOptions options;
+  options.structural = false;
+  const auto no_structure = dock_at_port(orthogonal_station(), ship,
+                                         docking_rules, schema, options);
+  require_port_checks(no_structure, true, 1, "DISABLED");
+  require(!has_issue(no_structure, "unreachable_component"),
+          "The supplemental access error belongs exclusively to structural");
+
+  options = {};
+  options.matchingAirlock = false;
+  const auto no_matching = dock_at_port(orthogonal_station(), ship,
+                                        docking_rules, schema, options);
+  const auto &checks = no_matching.at("data").at("checks");
+  require(no_matching.at("pass") == true &&
+              checks.at("a").at("status") == "PASS" &&
+              checks.at("c").at("status") == "DISABLED" &&
+              !has_issue(no_matching, "unreachable_component"),
+          "Disabling port matching removes only its supplemental access rule");
+
+  data["validation"]["checks"]["unreachable_component"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The supplemental access warning rule loads");
+  const auto warning = dock_at_port(orthogonal_station(), ship,
+                                    *warning_rules.value, schema);
+  require_port_checks(warning, true, 1, "PASS");
+  require_airlock_issue(warning, "unreachable_component", "warning", 2, 4);
+}
 } // namespace
 
 int main(int argc, char **argv) {
   using namespace dock_test;
   const auto schema = schemas();
-  const auto active = rules(schema);
+  const auto active = orthogonal_rules(rules(schema), schema);
   Suite suite;
 
   if (argc > 1) {
@@ -228,27 +575,28 @@ int main(int argc, char **argv) {
   }
 
   suite.run("baseline station and visitor are structurally valid", [&] {
-    require(validate(station().dump(), active, schema).at("pass") == true,
+    const auto station = orthogonal_station();
+    require(validate(station.dump(), active, schema).at("pass") == true,
             "Independent host fixture must pass structural validation");
     require(validate(visitor().dump(), active, schema).at("pass") == true,
             "Independent visitor fixture must pass structural validation");
-    const auto report = dock_at_port(station(), visitor(), active, schema);
+    const auto report = dock_at_port(station, aligned_visitor(), active, schema);
     require(
         report.at("data").at("checks").at("a").at("status") == "PASS" &&
             report.at("data").at("checks").at("b").at("status") == "PASS" &&
             report.at("data").at("checks").at("d").at("status") == "PASS" &&
-            report.at("data").at("checks").at("c").at("status") == "PENDING" &&
-            report.at("pass") == false && has_issue(report, "pending_F21"),
-        "Only unresolved F21 prevents certification of the baseline port dock");
+            report.at("data").at("checks").at("c").at("status") == "PASS" &&
+            report.at("pass") == true && !has_issue(report, "pending_F21"),
+        "The same-deck orthogonal control certifies all four docking checks");
   });
   for (const char check : {'a', 'b', 'c', 'd'})
     suite.run("F18(" + std::string(1, check) + ") independent disable mutation",
               [&] { paired_mutation(check, active, schema); });
 
   suite.run("structural check covers host faults too", [&] {
-    auto host = station();
+    auto host = orthogonal_station();
     host["decks"][0]["floors"].erase("5,3");
-    const auto report = dock_at_port(host, visitor(), active, schema);
+    const auto report = dock_at_port(host, aligned_visitor(), active, schema);
     require(has_issue(report, "missing_floor",
                       "/host/blueprint/decks/0/modules/1") &&
                 report.at("data").at("checks").at("a").at("status") == "FAIL",
@@ -256,7 +604,7 @@ int main(int argc, char **argv) {
     DockOptions options;
     options.structural = false;
     const auto disabled =
-        dock_at_port(host, visitor(), active, schema, options);
+        dock_at_port(host, aligned_visitor(), active, schema, options);
     require(!has_issue(disabled, "missing_floor"),
             "Disabled (a) must miss host faults");
   });
@@ -281,10 +629,10 @@ int main(int argc, char **argv) {
     for (const char check : {'b', 'd'}) {
       auto input = fault(check);
       const auto other_index = input.host.at("decks")[0].at("modules").size();
-      add_module(input.host, "dockingPort", 10, 6, 3);
+      add_module(input.host, "dockingPort", 11, 6, 3);
       if (check == 'b') {
-        for (const auto &[x, y] : std::array<std::pair<int, int>, 6>{
-                 {{9, 6}, {9, 7}, {10, 5}, {11, 5}, {10, 8}, {11, 8}}})
+        for (const auto &[x, y] :
+             std::array<std::pair<int, int>, 3>{{{10, 6}, {11, 5}, {11, 7}}})
           add_module(input.host, "shuttleSeats", x, y);
       } else {
         fill_rectangle(input.host, 12, 9, 3, 1);
@@ -310,5 +658,15 @@ int main(int argc, char **argv) {
             [&] { structural_airlock_fault(false, active, schema); });
   suite.run("visitor airlock clearance belongs to structural rule severity",
             [&] { structural_airlock_fault(true, active, schema); });
+  suite.run("only an aligned spare can substitute for a blocked port airlock",
+            [&] { spare_airlock_alignment_boundary(active, schema); });
+  suite.run("one aligned airlock must satisfy both active structural rules",
+            [&] { split_airlock_faults(active, schema); });
+  suite.run("aligned spare preserves an ordinarily blocked airlock error",
+            [&] { ordinary_spare_airlock_fault(true, active, schema); });
+  suite.run("aligned spare preserves an ordinarily unreachable airlock error",
+            [&] { ordinary_spare_airlock_fault(false, active, schema); });
+  suite.run("aligned port airlock requires access without a command station",
+            [&] { port_airlock_without_command(active, schema); });
   return suite.finish();
 }
