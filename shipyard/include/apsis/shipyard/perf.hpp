@@ -16,7 +16,8 @@ enum class BlankType { ship, station };
 // authoring source does not imply structural approval or assign F20 values.
 // Throws std::length_error if generation would exceed 4096 decks or 8 MiB of
 // aggregate JSON-encoded deck-name content.
-Json blank_blueprint(const RulesSnapshot& rules, BlankType type = BlankType::ship);
+Json blank_blueprint(const RulesSnapshot& rules, BlankType type = BlankType::ship,
+                     InputLimits limits = {});
 
 // DESIGN.md result envelope, including a freshly normalized definition and
 // current/empty/half/full performance. Imported caches are never authoritative.

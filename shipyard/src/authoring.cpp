@@ -153,7 +153,7 @@ Result<Json> finish(Result<Json> source, const RulesSnapshot& rules,
 }
 } // namespace
 
-Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
+Json blank_blueprint(const RulesSnapshot& rules, BlankType type, InputLimits limits) {
     const auto& active = rules.data();
     const auto& defaults = active.at("defaults");
     const auto& limits = active.at("limits");
@@ -169,7 +169,7 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
-    if (auto issue = regenerate_names(blueprint, rules, InputLimits{}.maxBytes, false))
+    if (auto issue = regenerate_names(blueprint, rules, limits.maxBytes, false))
         throw std::length_error(issue->message);
     return blueprint;
 }
