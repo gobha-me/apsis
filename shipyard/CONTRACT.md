@@ -232,9 +232,10 @@ zero-thrust/no-drive values remain numeric results.
 count. `blank_blueprint(rules, BlankType::station)` creates a station explicitly.
 Both throw `std::length_error` before allocating generated labels if generation would
 exceed 4096 decks or 8 MiB of aggregate JSON-encoded deck-name content. The byte
-limit counts UTF-8 bytes, separators, decimal levels, and JSON escape expansion.
-These operational
-bounds apply only to blank generation.
+limit counts UTF-8 bytes, separators, decimal levels, and JSON escape expansion,
+but excludes the surrounding JSON document. `InputLimits.maxBytes` can lower
+this blank-generation name-content budget; values above 8 MiB do not raise the
+operational ceiling. These bounds apply only to blank generation.
 Serialize either with `canonical_json` and pass it to `perf`; no prior editor
 state is inherited. F20 does not reject these sources or Wayfarer Anchorage;
 ordinary structural issues remain inspectable. Holds still return pending
