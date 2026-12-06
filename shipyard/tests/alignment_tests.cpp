@@ -1329,6 +1329,105 @@ int main() {
       }
     }
   });
+  suite.run("port policy is independent of the supported target-kind list", [&] {
+    // targetKinds is a membership list, not an alignment-policy selector.
+    // In particular, a hangar-only catalogue still carries the optional
+    // port policy, but must not treat that policy as a hangar convention.
+    for (const auto &kinds : {Json::array({"hangar", "port"}),
+                              Json::array({"port"}),
+                              Json::array({"hangar"})}) {
+      for (bool legacy : {false, true}) {
+        auto data = orthogonal.data();
+        data["docking"]["targetKinds"] = kinds;
+        if (legacy)
+          data["docking"].erase("alignment");
+        for (auto &part : data["parts"]) {
+          if (part.at("id") == "stationHangar") {
+            part["w"] = 1;
+            part["h"] = 1;
+            part["docking"]["maxWidthM"] = 24;
+            part["docking"]["maxLengthM"] = 24;
+          }
+          // Keep each catalogue entry and footprint available for saved
+          // designs, but remove its docking role if that kind is excluded.
+          if (part.at("id") == "stationHangar" ||
+              part.at("id") == "dockingPort") {
+            const auto &kind = part.at("docking").at("kind");
+            if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end())
+              part.erase("docking");
+          }
+        }
+        const auto configured = changed_rules(data, schema);
+        for (const auto *kind : {"port", "hangar"}) {
+          const bool port = std::string_view(kind) == "port";
+          const bool supported =
+              std::find(kinds.begin(), kinds.end(), Json(kind)) != kinds.end();
+          auto station = orthogonal_station();
+          station["decks"][0]["modules"].back()["type"] =
+              port ? "dockingPort" : "stationHangar";
+          require(validate(station.dump(), configured, schema).at("pass") == true,
+                  "The target-kind restriction does not invalidate the host hull");
+
+          for (int y : {10, 9}) {
+            auto visitor = aligned_visitor();
+            visitor["decks"][0]["modules"][3]["y"] = y;
+            require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                    "Both sides of the alignment threshold are structurally valid");
+            const auto report = dock_at_port(station, visitor, configured, schema);
+            DockOptions options;
+            options.matchingAirlock = false;
+            const auto disabled =
+                dock_at_port(station, visitor, configured, schema, options);
+            if (!supported) {
+              for (const auto &rejected : {report, disabled})
+                require(rejected.at("pass") == false &&
+                            rejected.at("data").is_null() &&
+                            has_issue(rejected, "invalid_docking_target", "/target") &&
+                            !has_issue(rejected, "dock_no_matching_airlock") &&
+                            !has_issue(rejected, "pending_F21"),
+                        "A removed docking role cannot be restored by alignment or a switch");
+              continue;
+            }
+
+            const auto &result = report.at("data");
+            const auto &checks = result.at("checks");
+            const auto &matching = checks.at("c");
+            if (port) {
+              certified_candidate_outcome(report, y == 10, 1);
+            } else {
+              const Json counts = {{"airlockCount", 1},
+                                   {"compatibleInterfaceCount", 1},
+                                   {"exteriorOutwardCount", 1}};
+              require(report.at("pass") == false &&
+                          result.at("pending") == true &&
+                          result.at("hangar").at("widthLengthFit") == true &&
+                          result.at("hangar").at("deckCountFits") == true &&
+                          matching.at("status") == "PENDING" &&
+                          matching.at("details") == counts &&
+                          has_issue(report, "pending_F21") &&
+                          !has_issue(report, "pending_F19") &&
+                          !has_issue(report, "dock_no_matching_airlock"),
+                      "A supported hangar stays pending at both centre distances");
+            }
+            const auto &disabled_result = disabled.at("data");
+            const auto &disabled_checks = disabled_result.at("checks");
+            require(result.at("target").at("kind") == kind &&
+                        disabled.at("pass") == true &&
+                        disabled_result.at("pending") == false &&
+                        disabled_checks.at("c").at("status") == "DISABLED" &&
+                        disabled_checks.at("c").at("details") == matching.at("details") &&
+                        !has_issue(disabled, "pending_F21") &&
+                        !has_issue(disabled, "dock_no_matching_airlock"),
+                    "Matching is the only unresolved or failed check in these fixtures");
+            for (const auto *other : {"a", "b", "d"})
+              require(checks.at(other).at("status") == "PASS" &&
+                          disabled_checks.at(other) == checks.at(other),
+                      "Kind-list membership must not affect other enabled F18 checks");
+          }
+        }
+      }
+    }
+  });
   suite.run("wrong-deck airlock rejects a port but leaves a hangar pending", [&] {
     auto data = orthogonal.data();
     for (auto &part : data["parts"]) {
