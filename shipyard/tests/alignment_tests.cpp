@@ -206,6 +206,77 @@ int main() {
       }
     }
   });
+  suite.run("fractional axial centre offsets certify complete ships", [&] {
+    // Keep the stock 2x2 port centred at (7,11), but use a 2x1 airlock.
+    // Rotating it to face left gives a 1x2 footprint; leaving it facing
+    // down gives a 2x1 footprint. The entire hull is translated in each
+    // case so the half-cell alignment boundary is the only changing check.
+    auto data = active.data();
+    dimensions(data, 2, 2, 2, 1);
+    const auto rectangular = changed_rules(data, schema);
+    const auto station = dock_test::station();
+    require(validate(station.dump(), rectangular, schema).at("pass") == true,
+            "The station remains structurally valid with the rectangular hatch");
+
+    struct Offset {
+      int axial;
+      int cross;
+      bool fits;
+    };
+    // Along the fractional axis, origins 6/7 (or 10/11) put the
+    // centres at +/-0.5 cells; origins 5/8 (or 9/12) put them at
+    // +/-1.5 cells. Moving one cell on the other axis makes a diagonal.
+    constexpr std::array<Offset, 6> placements{{
+        {0, 0, true}, {1, 0, true}, {-1, 0, false}, {2, 0, false},
+        {0, -1, false}, {1, 1, false},
+    }};
+    for (bool left_facing : {true, false}) {
+      for (const auto &[axial, cross, fits] : placements) {
+        const int dx = left_facing ? axial : cross;
+        const int dy = left_facing ? cross : axial;
+        auto visitor = blank();
+        // Put the rotated hatch on the left edge, or the unrotated hatch
+        // on the bottom edge of a complete rectangular visitor.
+        if (left_facing) {
+          fill_rectangle(visitor, 6 + dx, 7 + dy, 10, 10);
+          add_module(visitor, "cockpit", 7 + dx, 8 + dy);
+          add_module(visitor, "microReactor", 9 + dx, 8 + dy);
+          add_module(visitor, "microLifeSupport", 11 + dx, 8 + dy);
+          add_module(visitor, "microEngine", 13 + dx, 15 + dy);
+        } else {
+          fill_rectangle(visitor, 3 + dx, 1 + dy, 10, 10);
+          add_module(visitor, "cockpit", 4 + dx, 2 + dy);
+          add_module(visitor, "microReactor", 6 + dx, 2 + dy);
+          add_module(visitor, "microLifeSupport", 8 + dx, 2 + dy);
+          add_module(visitor, "microEngine", 10 + dx, 9 + dy);
+        }
+        add_module(visitor, "airlock", 6 + dx, 10 + dy,
+                   left_facing ? 1 : 0);
+        require(validate(visitor.dump(), rectangular, schema).at("pass") == true,
+                "Each half-cell placement retains reachable, clear systems");
+        const auto report = dock_at_port(station, visitor, rectangular, schema);
+        certified_candidate_outcome(report, fits, 1);
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled = dock_at_port(station, visitor, rectangular, schema,
+                                           options);
+        const auto &checks = report.at("data").at("checks");
+        const auto &disabled_checks = disabled.at("data").at("checks");
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("pending") == false &&
+                    disabled_checks.at("c").at("enabled") == false &&
+                    disabled_checks.at("c").at("status") == "DISABLED" &&
+                    disabled_checks.at("c").at("details") == checks.at("c").at("details") &&
+                    !has_issue(disabled, "dock_no_matching_airlock") &&
+                    !has_issue(disabled, "pending_F21"),
+                "Disabling matching preserves the measured fractional boundary");
+        for (const auto *other : {"a", "b", "d"})
+          require(disabled_checks.at(other) == checks.at(other),
+                  "Fractional alignment is independent of the other F18 checks");
+      }
+    }
+  });
   suite.run("one cell is inclusive only along a shared row or column", [&] {
     auto data = active.data();
     dimensions(data, 2, 2, 2, 2);
