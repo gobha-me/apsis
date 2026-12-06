@@ -447,6 +447,40 @@ int main() {
     skiff.at("loads").at("sublightFuel") = 0.5;
 
     const LoadFractions parent_override{.cargo = 0.75};
+    // Fixed geometry adds 14 floor cells, two ladders and one cargo module
+    // to the stock Skiff: 14 * 0.15 + 2 * 0.2 + 3 = 5.5 t of dry mass.
+    constexpr double child_dry = 8.25 + 5.5;
+    constexpr double parent_dry = 128.95 + 5.5;
+    for (const double fraction : {0.0, 0.5, 1.0}) {
+      skiff.at("loads").at("cargo") = fraction;
+      skiff.at("loads").at("sublightFuel") = fraction;
+      const auto loaded = perf(carrier.dump(), active, schema, parent_override);
+      require(loaded.at("pass") == true, "Authored child loads must be valid");
+      const auto &performance = loaded.at("data").at("performance");
+      const auto &child = performance.at("carriedCraft").at(0).at("performance");
+      const double child_load = (10 + 0.5) * fraction;
+      near(child.at("dryMass"), child_dry, active, "fixed child dry mass");
+      near(performance.at("dryMass"), parent_dry, active, "fixed carrier dry mass");
+      near(child.at("currentMass"), child_dry + child_load, active,
+           "authored child loaded mass");
+      near(performance.at("carriedLoadMass"), child_load, active,
+           "carrier reports the authored child load");
+      // Parent cargo is 75% of 50 t; jump and sublight fuel remain full.
+      near(performance.at("currentMass"), parent_dry + 37.5 + 1 + 4 + child_load,
+           active, "carrier loaded mass changes with child loads");
+      for (const char *name : {"current", "empty", "half", "full"}) {
+        const auto &parent_scenario = performance.at("scenarios").at(name);
+        const auto &child_scenario = child.at("scenarios").at(name);
+        near(parent_scenario.at("range"), 150 / parent_dry, active,
+             "carrier range excludes all load mass");
+        near(parent_scenario.at("acceleration"), 240 / parent_dry, active,
+             "carrier space acceleration excludes all load mass");
+        near(child_scenario.at("acceleration"), 18 / child_dry, active,
+             "child space acceleration excludes all load mass");
+      }
+    }
+    skiff.at("loads").at("cargo") = 0.5;
+    skiff.at("loads").at("sublightFuel") = 0.5;
     const auto before = perf(carrier.dump(), active, schema, parent_override);
     auto &upper_floors = skiff.at("decks").at(1).at("floors");
     upper_floors.erase("14,10");
