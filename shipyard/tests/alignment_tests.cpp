@@ -84,6 +84,35 @@ void outcome(const Json &report, bool fits, std::size_t airlocks = 1,
   }
 }
 
+// Unlike outcome(), this checks a complete certification request. These
+// fixtures have only compatible exterior candidates on the target deck, but
+// the number and alignment of airlocks must be determined by their identity.
+void certified_candidate_outcome(const Json &report, bool fits,
+                                 int candidates) {
+  const auto &data = report.at("data");
+  const auto &checks = data.at("checks");
+  auto details = port_policy_details();
+  details.update({{"airlockCount", candidates},
+                  {"compatibleInterfaceCount", candidates},
+                  {"exteriorOutwardCount", candidates},
+                  {"sameDeckExteriorCount", candidates},
+                  {"alignedAirlockCount", fits ? 1 : 0}});
+  require(
+      report.at("pass") == fits &&
+          report.at("status") == (fits ? "PASS" : "FAIL") &&
+          data.at("pending") == false && !data.contains("hangar") &&
+          checks.at("c").at("enabled") == true &&
+          checks.at("c").at("status") == (fits ? "PASS" : "FAIL") &&
+          checks.at("c").at("details") == details &&
+          has_issue(report, "dock_no_matching_airlock") == !fits &&
+          !has_issue(report, "pending_F21"),
+      "Only qualifying visitor airlocks contribute to the alignment decision");
+  for (const auto *other : {"a", "b", "d"})
+    require(checks.at(other).at("enabled") == true &&
+                checks.at(other).at("status") == "PASS",
+            "Candidate identity must not change other docking checks");
+}
+
 RulesSnapshot changed_rules(Json data, const SchemaSet &schema) {
   auto loaded = load_rules(data.dump(), schema);
   require(loaded.ok(), "Coherent real modified rules load through public API");
@@ -430,6 +459,93 @@ int main() {
     outcome(run(host(), visitor, active, schema), false, 1, 1, 0, 0, 0);
     outcome(run(host(), blank(), active, schema), false, 0, 0, 0, 0, 0);
   });
+  suite.run(
+      "only the loaded airlock kind qualifies as a visitor candidate", [&] {
+        // The custom hatch has the same catalogue properties as the stock
+        // airlock but a different ID. Conversely, a station port also has
+        // docking metadata and a compatible interface, but is not an airlock.
+        auto data = orthogonal.data();
+        Json hatch;
+        for (const auto &part : data.at("parts"))
+          if (part.at("id") == "airlock")
+            hatch = part;
+        require(hatch.is_object(), "The active catalogue contains an airlock");
+        hatch["id"] = "testExteriorHatch";
+        hatch["name"] = "Test exterior hatch";
+        data["parts"].push_back(hatch);
+        const auto configured = changed_rules(data, schema);
+        const auto station = orthogonal_station();
+
+        auto visitor = aligned_visitor();
+        visitor["decks"][0]["modules"][3]["y"] =
+            8; // Three cells from the port.
+        add_module(visitor, "dockingPort", 6, 11,
+                   1); // Coincident, clear exterior.
+        require(
+            validate(station.dump(), configured, schema).at("pass") == true &&
+                validate(visitor.dump(), configured, schema).at("pass") == true,
+            "Both designs are valid with a distant airlock and an aligned "
+            "port");
+
+        certified_candidate_outcome(
+            dock_at_port(station, visitor, configured, schema), false, 1);
+        // Replacing only the aligned module's part type makes it a qualifying
+        // airlock. Its module ID, position, orientation and interface stay
+        // fixed.
+        visitor["decks"][0]["modules"].back()["type"] = "testExteriorHatch";
+        require(
+            validate(visitor.dump(), configured, schema).at("pass") == true,
+            "The custom hatch is independently valid under the loaded rules");
+        certified_candidate_outcome(
+            dock_at_port(station, visitor, configured, schema), true, 2);
+      });
+  suite.run(
+      "carried craft airlocks cannot satisfy their carrier's alignment", [&] {
+        const auto imported = import_definition(
+            read("fixtures/v3/apsis-kestrel-tender-definition-v3.json"),
+            orthogonal, schema);
+        require(imported.ok(),
+                "The canonical carrier imports under the test rules");
+        const auto &carrier = imported.value->definition.at("blueprint");
+        const auto &craft =
+            carrier.at("decks").at(1).at("modules").at(10).at("craft");
+        require(
+            validate(carrier.dump(), orthogonal, schema).at("pass") == true &&
+                validate(craft.dump(), orthogonal, schema).at("pass") == true,
+            "Carrier and carried Skiff both pass structural validation");
+
+        // Generate the same known-good station geometry at two positions. Its
+        // bottom-edge target is at (x,y); all other modules translate together.
+        const auto station_at = [](int x, int y) {
+          auto station = blank("station");
+          fill_rectangle(station, x - 4, y - 9, 10, 10);
+          add_module(station, "cockpit", x - 3, y - 8);
+          add_module(station, "microReactor", x - 1, y - 8);
+          add_module(station, "microLifeSupport", x + 1, y - 8);
+          add_module(station, "airlock", x - 4, y - 6, 1);
+          add_module(station, "dockingPort", x, y);
+          return station;
+        };
+        const auto child_port = station_at(12, 10);
+        const auto carrier_port = station_at(9, 9);
+        for (const auto *station : {&child_port, &carrier_port})
+          require(
+              validate(station->dump(), orthogonal, schema).at("pass") == true,
+              "Both station placements retain structure and clear approaches");
+
+        // The Skiff's local airlock is (12,10) on deck zero. It can certify
+        // when visiting in its own right, but not from inside the Kestrel.
+        // The carrier's own airlock is (9,8), and can certify at the other
+        // port.
+        certified_candidate_outcome(
+            dock_at_port(child_port, craft, orthogonal, schema), true, 1);
+        certified_candidate_outcome(
+            dock_at_port(child_port, carrier, orthogonal, schema), false, 1);
+        certified_candidate_outcome(
+            dock_at_port(carrier_port, carrier, orthogonal, schema), true, 1);
+        certified_candidate_outcome(
+            dock_at_port(carrier_port, craft, orthogonal, schema), false, 1);
+      });
   suite.run("mixed candidates cannot combine their qualifying properties", [&] {
     const auto station = host();
     auto visitor = blank();
