@@ -172,15 +172,21 @@ struct Calculator {
         const auto components = catalog_components;
         const auto dry = rounded_range("dryMass", {{"structureMass", *structure}, {"componentMass", components}});
         if (!loaded || !dry) return dry;
-        // Use the loads actually accepted for this calculation. Unbounded
-        // intervals invent impossible negative cargo/fuel/carried loads (and
-        // arbitrarily large positive ones), which can make an invalid formula
-        // look resolvable when the design has no such mass source.
-        const auto cargo = rounded_range("cargoMass", cargo_inputs(loads.at("cargo").get<double>()));
-        const auto jump_fuel = rounded_range("jumpFuelMass", jump_fuel_inputs(loads.at("jumpFuel").get<double>()));
+        // A zero current load must not rule out the other valid load
+        // fractions. Bound the formula inputs by this design's capacities,
+        // using the same units as scenario(): cargo units and jump charges,
+        // not fractions. The intermediate load masses are not rounded until
+        // the loadedMass formula is evaluated.
+        const auto cargo = bound_formula(rules.at("formulas").at("cargoMass"),
+            {{"cargoUnits", {0, number("cargo") + number("hidden")}},
+             {"cargoMassPerUnit", FormulaRange::point(policy.at("cargoMassPerUnit").get<double>())}});
+        const auto jump_fuel = bound_formula(rules.at("formulas").at("jumpFuelMass"),
+            {{"jumpFuelCharges", {0, number("fuel")}},
+             {"jumpFuelMassPerCharge", FormulaRange::point(policy.at("jumpFuelMassPerCharge").get<double>())}});
         if (!cargo || !jump_fuel) return std::nullopt;
-        const auto carried = FormulaRange::point(number("carriedCurrentMass") - number("carriedDryMass"));
-        const auto sublight = FormulaRange::point(number("sublightFuel") * loads.at("sublightFuel").get<double>());
+        const auto carried_load = number("carriedCurrentMass") - number("carriedDryMass");
+        const FormulaRange carried{std::min(0.0, carried_load), std::max(0.0, carried_load)};
+        const FormulaRange sublight{0, number("sublightFuel")};
         return rounded_range("loadedMass",
             {{"dryMass", *dry}, {"cargoMass", *cargo}, {"jumpFuelMass", *jump_fuel},
              {"sublightFuelMass", sublight}, {"carriedLoadMass", carried}});
