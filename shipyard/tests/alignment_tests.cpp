@@ -224,6 +224,100 @@ int main() {
     check_upper_port(false); // Coincident below, two cells away on target deck.
     visitor["decks"][1]["modules"][1]["y"] = 12;
     check_upper_port(true); // One cell away on the target deck.
+
+    // Keep the upper airlock exterior and aligned, but obstruct its leftward
+    // approach beyond the immediately adjacent cell. The clear lower airlock
+    // remains a valid standalone spare, not a substitute for the upper port.
+    auto &upper_floors = visitor["decks"][1]["floors"];
+    for (const auto *cell : {"5,10", "4,10", "4,11", "4,12"})
+      upper_floors[cell] = true;
+    auto relaxed_data = orthogonal.data();
+    for (auto &part : relaxed_data["parts"])
+      if (part.at("id") == "airlock")
+        part["clearApproach"] = false;
+    const auto relaxed = changed_rules(relaxed_data, schema);
+    const auto standalone = validate(visitor.dump(), relaxed, schema);
+    require(standalone.at("pass") == true &&
+                !has_issue(standalone, "blocked_approach"),
+            "The connected upper-deck spur permits standalone validation under relaxed part rules");
+
+    const auto upper_report = dock(station.dump(), 1, upper_port,
+                                   visitor.dump(), relaxed, schema);
+    const auto &upper_data = upper_report.at("data");
+    const auto &upper_checks = upper_data.at("checks");
+    require(upper_report.at("pass") == false &&
+                upper_data.at("pending") == false &&
+                upper_checks.at("a").at("status") == "FAIL" &&
+                upper_checks.at("b").at("status") == "PASS" &&
+                upper_checks.at("c").at("status") == "PASS" &&
+                upper_checks.at("c").at("details").at("alignedAirlockCount") == 1 &&
+                upper_checks.at("d").at("status") == "PASS" &&
+                !has_issue(upper_report, "dock_no_matching_airlock"),
+            "A clear lower-deck airlock cannot satisfy upper-port structural clearance");
+    const auto upper_airlock_id = visitor.at("decks").at(1).at("modules").at(1).at("id");
+    const auto require_upper_issue = [&](const Json &report, std::size_t index) {
+      const auto path = "/visitor/blueprint/decks/1/modules/" + std::to_string(index);
+      const Json details = {{"deck", 1}, {"moduleId", upper_airlock_id},
+                            {"rule", "/validation/checks/blocked_approach"}};
+      const auto &structural = report.at("data").at("checks").at("a")
+                                   .at("details").at("structuralIssues");
+      for (const auto *issues : {&report.at("issues"), &structural}) {
+        const auto matches = [&](const Json &item) {
+          return item.at("code") == "blocked_approach";
+        };
+        const auto found = std::find_if(issues->begin(), issues->end(), matches);
+        require(found != issues->end() &&
+                    std::count_if(issues->begin(), issues->end(), matches) == 1 &&
+                    found->at("path") == path && found->at("severity") == "error" &&
+                    found->at("details") == details,
+                "Exactly one supplemental finding identifies the upper airlock by deck, module and array path");
+      }
+    };
+    require_upper_issue(upper_report, 1);
+
+    const auto lower_report = dock_at_port(station, visitor, relaxed, schema);
+    require(lower_report.at("pass") == true &&
+                !has_issue(lower_report, "blocked_approach"),
+            "Selecting the lower port must not supplement errors for the unmatched upper airlock");
+    DockOptions options;
+    options.matchingAirlock = false;
+    const auto disabled = dock(station.dump(), 1, upper_port, visitor.dump(),
+                               relaxed, schema, options);
+    require(disabled.at("pass") == true &&
+                disabled.at("data").at("checks").at("a").at("status") == "PASS" &&
+                disabled.at("data").at("checks").at("c").at("status") == "DISABLED" &&
+                !has_issue(disabled, "blocked_approach"),
+            "Disabling alignment removes the upper airlock's supplemental fault");
+
+    auto &upper_modules = visitor["decks"][1]["modules"];
+    std::reverse(upper_modules.begin(), upper_modules.end());
+    const auto reordered = dock(station.dump(), 1, upper_port, visitor.dump(),
+                                relaxed, schema);
+    require(reordered.at("pass") == false &&
+                reordered.at("data").at("checks").at("c") == upper_checks.at("c"),
+            "Module order changes neither the upper alignment nor its structural failure");
+    require_upper_issue(reordered, 0);
+
+    // Move the still-blocked upper airlock outside the one-cell limit while
+    // keeping its floor, exterior and crew access intact. With no aligned
+    // candidates, (c) alone should fail; (a) must not supplement a fault.
+    upper_modules[0]["y"] = 13;
+    for (const auto *cell : {"4,13", "6,13", "7,13", "8,13"})
+      upper_floors[cell] = true;
+    require(validate(visitor.dump(), relaxed, schema).at("pass") == true,
+            "The out-of-range blocked airlock still permits ordinary validation");
+    const auto out_of_range = dock(station.dump(), 1, upper_port, visitor.dump(),
+                                   relaxed, schema);
+    const auto &out_checks = out_of_range.at("data").at("checks");
+    require(out_of_range.at("pass") == false &&
+                out_of_range.at("data").at("pending") == false &&
+                out_checks.at("a").at("status") == "PASS" &&
+                out_checks.at("c").at("status") == "FAIL" &&
+                out_checks.at("c").at("details").at("sameDeckExteriorCount") == 1 &&
+                out_checks.at("c").at("details").at("alignedAirlockCount") == 0 &&
+                has_issue(out_of_range, "dock_no_matching_airlock") &&
+                !has_issue(out_of_range, "blocked_approach"),
+            "An empty aligned set does not synthesize an ordinary structural error");
   });
   suite.run("alignment uses the selected port centre", [&] {
     auto station = blank("station");
