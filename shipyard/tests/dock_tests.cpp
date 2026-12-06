@@ -336,6 +336,91 @@ void spare_airlock_alignment_boundary(const RulesSnapshot &active,
           "A cargo port can use the clear cargo airlock at the same position");
 }
 
+// A component can obstruct the outward approach even if its underlying hull
+// floor is missing. Demoting invalid_blueprint lets us isolate that obstruction
+// without relying on the usual floor-based clearance fixtures.
+void component_only_port_obstruction(const RulesSnapshot &active,
+                                     const SchemaSet &schema) {
+  auto data = airlock_without_part_clearance(active, schema).data();
+  data["validation"]["checks"]["invalid_blueprint"]["severity"] = "warning";
+  const auto station = orthogonal_station();
+  auto visitor = aligned_visitor();
+  add_module(visitor, "airlock", 6, 13, 1); // Clear but two cells from the port.
+  // Extend a connected walkable spur beside, not across, the outward lane
+  // of either airlock. The seat can be serviced from (4,11) in both cases.
+  fill_rectangle(visitor, 4, 11, 2, 1);
+  const auto seat = add_module(visitor, "shuttleSeats", 4, 10);
+  const auto seat_index = visitor.at("decks")[0].at("modules").size() - 1;
+  const auto seat_path =
+      "/visitor/blueprint/decks/0/modules/" + std::to_string(seat_index);
+  const Json counts = {{"airlockCount", 2}, {"compatibleInterfaceCount", 2},
+                       {"exteriorOutwardCount", 2}, {"sameDeckExteriorCount", 2},
+                       {"alignedAirlockCount", 1}, {"targetKind", "port"},
+                       {"sameDeck", true}, {"referencePoint", "centres"},
+                       {"distanceMetric", "manhattan"}, {"singleAxis", true},
+                       {"maximumDistanceCells", 1}};
+
+  for (const auto *severity : {"error", "warning"}) {
+    data["validation"]["checks"]["blocked_approach"]["severity"] = severity;
+    const auto configured = load_rules(data.dump(), schema);
+    require(configured.ok(), "Component-only obstruction rules must load");
+    const auto &rules = *configured.value;
+    for (bool blocked : {false, true}) {
+      // Move only the unsupported seat across the service spur. No floor
+      // tiles, airlock coordinates, or docking interfaces change.
+      visitor["decks"][0]["modules"][seat_index]["y"] = blocked ? 10 : 12;
+      const auto standalone = validate(visitor.dump(), rules, schema);
+      require(standalone.at("pass") == true &&
+                  has_issue(standalone, "missing_floor") &&
+                  !has_issue(standalone, "unreachable_component") &&
+                  !has_issue(standalone, "blocked_approach"),
+              "A reachable unsupported seat is a standalone hull warning");
+
+      for (bool matching : {false, true}) {
+        DockOptions options;
+        options.matchingAirlock = matching;
+        const auto report =
+            dock_at_port(station, visitor, rules, schema, options);
+        const auto &result = report.at("data");
+        const auto &checks = result.at("checks");
+        const bool supplemental = blocked && matching;
+        const bool pass = !supplemental || std::string_view(severity) == "warning";
+        require(report.at("pass") == pass &&
+                    report.at("status") == (pass ? "PASS" : "FAIL") &&
+                    result.at("pending") == false &&
+                    checks.at("a").at("status") == (pass ? "PASS" : "FAIL") &&
+                    checks.at("b").at("status") == "PASS" &&
+                    checks.at("c").at("status") == (matching ? "PASS" : "DISABLED") &&
+                    checks.at("c").at("details") == counts &&
+                    checks.at("d").at("status") == "PASS" &&
+                    !has_issue(report, "dock_no_matching_airlock") &&
+                    !has_issue(report, "pending_F21"),
+                "Only the aligned visitor's approach is affected by the seat");
+        require(has_issue(report, "blocked_approach") == supplemental,
+                "Matching adds clearance only when a component blocks the lane");
+        if (supplemental)
+          require_airlock_issue(report, "blocked_approach", severity, 3, 4);
+
+        // The underlying unsupported component remains an ordinary finding
+        // regardless of the matching switch or supplemental severity.
+        const Json missing_details = {{"deck", 0}, {"moduleId", seat},
+                                      {"rule", "/validation/checks/invalid_blueprint"}};
+        const auto &structural = checks.at("a").at("details").at("structuralIssues");
+        for (const Json *issues : {&report.at("issues"), &structural}) {
+          const auto is_seat_warning = [&](const Json &item) {
+            return item.at("code") == "missing_floor" &&
+                   item.at("path") == seat_path &&
+                   item.at("severity") == "warning" &&
+                   item.at("details") == missing_details;
+          };
+          require(std::count_if(issues->begin(), issues->end(), is_seat_warning) == 1,
+                  "The unsupported seat warning remains unchanged");
+        }
+      }
+    }
+  }
+}
+
 void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) {
   const auto docking_rules = airlock_without_part_clearance(active, schema);
   auto ship = blocked_port_visitor();
@@ -1143,6 +1228,8 @@ int main(int argc, char **argv) {
       });
   suite.run("ordinary clearance survives the transition to failed alignment",
             [&] { clearance_alignment_transition(active, schema); });
+  suite.run("aligned port approach detects component-only obstruction",
+            [&] { component_only_port_obstruction(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
   suite.run("aligned spare preserves an ordinarily blocked airlock error",
