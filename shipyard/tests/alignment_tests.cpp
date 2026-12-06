@@ -1468,6 +1468,86 @@ int main() {
           }
         }
       });
+  suite.run("complete rectangular port and airlock certify independent headings", [&] {
+    auto data = active.data();
+    dimensions(data, 4, 2, 2, 4);
+    const auto configured = changed_rules(data, schema);
+    constexpr int hull = 12;
+
+    // Build each hull around its own hatch centre. The port and airlock
+    // have unequal unrotated dimensions, but both have even sides; their
+    // centres can coincide regardless of their independent orientations.
+    const auto body = [&](bool station, int cx, int cy, int rotation) {
+      const int w = station ? 4 : 2;
+      const int h = station ? 2 : 4;
+      const bool horizontal = rotation % 2 != 0;
+      const int half_w = (horizontal ? h : w) / 2;
+      const int half_h = (horizontal ? w : h) / 2;
+      const int x = cx - half_w;
+      const int y = cy - half_h;
+      const int left = rotation == 1 ? x : rotation == 3 ? cx + half_w - hull
+                                                         : cx - hull / 2;
+      const int top = rotation == 2 ? y : rotation == 0 ? cy + half_h - hull
+                                                        : cy - hull / 2;
+      auto design = blank(station ? "station" : "ship");
+      fill_rectangle(design, left, top, hull, hull);
+      add_module(design, "cockpit", left + 4, top + 5);
+      add_module(design, "microReactor", left + 5, top + 5);
+      add_module(design, "microLifeSupport", left + 6, top + 5);
+
+      // Place the station's required hatch or the visitor's engine on the
+      // opposite exterior edge, away from the selected docking module.
+      const int opposite = (rotation + 2) % 4;
+      const int auxiliary_depth = station ? 4 : 2;
+      const int auxiliary_x = opposite == 1 ? left : opposite == 3 ? left + hull - auxiliary_depth
+                                                                   : left + 1;
+      const int auxiliary_y = opposite == 2 ? top : opposite == 0 ? top + hull - auxiliary_depth
+                                                                  : top + 1;
+      add_module(design, station ? "airlock" : "microEngine", auxiliary_x,
+                 auxiliary_y, opposite);
+      add_module(design, station ? "dockingPort" : "airlock", x, y, rotation);
+      return design;
+    };
+
+    struct Placement {
+      int dx;
+      int dy;
+      bool fits;
+    };
+    constexpr std::array<Placement, 4> placements{{
+        {0, 0, true}, {1, 0, true}, {0, -2, false}, {1, 1, false},
+    }};
+    for (int heading = 0; heading < 4; ++heading) {
+      const auto station = body(true, 13, 12, heading);
+      require(validate(station.dump(), configured, schema).at("pass") == true,
+              "Every rectangular port orientation has valid structure, access and clearance");
+      for (int turn : {1, 2}) {
+        // Exercise perpendicular and opposing outward faces, not merely
+        // equal rotation indices or equal footprint origins.
+        const int visitor_heading = (heading + turn) % 4;
+        for (const auto &[dx, dy, fits] : placements) {
+          const auto visitor = body(false, 13 + dx, 12 + dy, visitor_heading);
+          require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                  "Each translated rectangular visitor is independently valid");
+          const auto report = dock_at_port(station, visitor, configured, schema);
+          certified_candidate_outcome(report, fits, 1);
+          if (!fits) {
+            DockOptions options;
+            options.matchingAirlock = false;
+            const auto disabled = dock_at_port(station, visitor, configured,
+                                               schema, options);
+            const auto &checks = disabled.at("data").at("checks");
+            require(disabled.at("pass") == true &&
+                        checks.at("c").at("status") == "DISABLED" &&
+                        checks.at("c").at("details") == report.at("data").at("checks").at("c").at("details") &&
+                        !has_issue(disabled, "dock_no_matching_airlock") &&
+                        !has_issue(disabled, "pending_F21"),
+                    "Matching alone accounts for each rectangular alignment failure");
+          }
+        }
+      }
+    }
+  });
   suite.run("full real control certifies while old distant geometry fails c", [&] {
     require(validate(aligned_visitor().dump(), orthogonal, schema).at("pass") == true,
             "Translated real visitor independently passes structural validation");
