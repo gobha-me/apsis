@@ -781,6 +781,99 @@ int main() {
               "Omitting the optional policy preserves the entire docking outcome");
     }
   });
+  suite.run("saved docking geometry is recalculated under active rules", [&] {
+    const auto station = orthogonal_station();
+    const auto visitor = aligned_visitor();
+    const auto footprint_rules = [&](int port_width, int airlock_width) {
+      auto data = orthogonal.data();
+      // The port faces down (r=0); the airlock faces left (r=1), so
+      // its effective horizontal span comes from the catalogue height.
+      dimensions(data, port_width, 1, 1, airlock_width);
+      return changed_rules(data, schema);
+    };
+    const auto narrow = footprint_rules(1, 1);
+    const auto mixed = footprint_rules(1, 2);
+    const auto saved_definition = [&](const Json &blueprint,
+                                      const RulesSnapshot &saved_rules) {
+      const auto imported =
+          import_definition(blueprint.dump(), saved_rules, schema);
+      require(imported.ok(), "The saved v4 definition must be schema-valid");
+      return imported.value->definition;
+    };
+
+    // Identical blueprint origins, deck indices and facings throughout:
+    // the port is at (6,11) and the airlock at (6,10), both with height 1.
+    // Equal horizontal spans make the centres a full cell apart on one
+    // axis. Unequal spans add a half-cell offset on the other axis.
+    for (int port_width : {1, 2}) {
+      for (int airlock_width : {1, 2}) {
+        const bool fits = port_width == airlock_width;
+        const auto current = footprint_rules(port_width, airlock_width);
+        require(validate(station.dump(), current, schema).at("pass") == true &&
+                    validate(visitor.dump(), current, schema).at("pass") ==
+                        true,
+                "Both footprints retain hull support, access and clearance");
+        const auto expected = dock_at_port(station, visitor, current, schema);
+        certified_candidate_outcome(expected, fits, 1);
+
+        // Save under a snapshot with the opposite alignment result. Both
+        // the old rules identity and the historical caches disagree with
+        // deciding alignment under the current snapshot.
+        const auto &saved_rules = fits ? mixed : narrow;
+        certified_candidate_outcome(
+            dock_at_port(station, visitor, saved_rules, schema), !fits, 1);
+        auto saved_host = saved_definition(station, saved_rules);
+        auto saved_visitor = saved_definition(visitor, saved_rules);
+        require(saved_host.at("rulesSha256") == saved_rules.sha256() &&
+                    saved_visitor.at("rulesSha256") == saved_rules.sha256() &&
+                    saved_rules.sha256() != current.sha256(),
+                "The wrappers really carry different, older rule identities");
+
+        saved_host["validation"]["ready"] = !fits;
+        saved_visitor["validation"]["ready"] = !fits;
+        saved_host["derived"]["dockingTargets"] = Json::array();
+        saved_visitor["derived"]["airlocks"] = Json::array();
+        if (!fits) {
+          // A stale cache claims a compatible exterior airlock exactly
+          // at the selected port's origin, rather than the actual deck
+          // module one row above it.
+          saved_host["derived"]["dockingTargets"].push_back(
+              {{"id", 5},
+               {"deck", 0},
+               {"interface", "standard"},
+               {"x", 6},
+               {"y", 11},
+               {"approachClear", true},
+               {"reachable", true}});
+          saved_visitor["derived"]["airlocks"].push_back(
+              {{"id", 4},
+               {"deck", 0},
+               {"interface", "standard"},
+               {"x", 6},
+               {"y", 11},
+               {"r", 1},
+               {"reachable", true},
+               {"clear", true}});
+        }
+
+        // Exercise each stale input independently as well as both together.
+        // Neither side's stored catalogue or cache is an authority.
+        for (const auto &[host_input, visitor_input] :
+             std::array<std::pair<const Json *, const Json *>, 3>{
+                 {{&saved_host, &visitor},
+                  {&station, &saved_visitor},
+                  {&saved_host, &saved_visitor}}}) {
+          const auto report =
+              dock_at_port(*host_input, *visitor_input, current, schema);
+          certified_candidate_outcome(report, fits, 1);
+          require(report == expected &&
+                      report.at("rulesSha256") == current.sha256(),
+                  "Saved rule identities and caches cannot change any docking "
+                  "result");
+        }
+      }
+    }
+  });
   suite.run("disabled c suppresses only its own decision and finding", [&] {
     auto options = isolated();
     options.matchingAirlock = false;
