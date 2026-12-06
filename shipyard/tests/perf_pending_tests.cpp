@@ -976,6 +976,124 @@ int main() {
     });
   }
 
+  struct FractionalLoad {
+    const char *mass_input;
+    const char *unit_policy;
+    double unit_mass;
+    LoadFractions empty;
+    LoadFractions half;
+  };
+  for (const auto &load : {
+           FractionalLoad{"cargoMass", "cargoMassPerUnit", 0.0125,
+                          {.cargo = 0}, {.cargo = 0.5}},
+           FractionalLoad{"jumpFuelMass", "jumpFuelMassPerCharge", 0.125,
+                          {.jumpFuel = 0}, {.jumpFuel = 0.5}},
+       }) {
+    suite.run(std::string("F20 uses raw fractional ") + load.mass_input +
+                  " before rounding loaded mass", [&] {
+      // Wren has 20 cargo units and two jump charges. At full load either
+      // intermediate is 0.25 t, which alone rounds to zero at precision 0.
+      // The active loadedMass formula instead scales it to 2 t before rounding.
+      auto changed = active.data();
+      changed["numeric"]["precision"] = 0;
+      changed["performance"][load.unit_policy] = load.unit_mass;
+      changed["formulas"]["loadedMass"] =
+          Json::array({"mul", load.mass_input, 8});
+      changed["formulas"]["deltaV"] = 0;
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "Fractional load rules must load");
+      const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+      const auto report = perf(source, *loaded.value, schema, load.empty);
+      require(report.at("pass") == true && !has_issue(report, "formula_error"),
+              "Zero current load remains inspectable with positive loaded masses");
+      const auto &data = report.at("data");
+      const auto &performance = data.at("performance");
+      require(performance == data.at("definition").at("derived").at("performance") &&
+                  performance.at("currentMass") == 0,
+              "The mirrored performance retains zero current mass");
+      for (const std::string name : {"current", "empty"}) {
+        const auto &scenario = performance.at("scenarios").at(name);
+        require(scenario.at("mass") == 0 && scenario.at(load.mass_input) == 0,
+                "The empty scenario has numeric zero mass and load");
+        const auto path = "/performance/scenarios/" + name;
+        output_unavailable(report, path + "/acceleration", "acceleration");
+        output_unavailable(report, path + "/range", "range");
+      }
+      for (const std::string name : {"half", "full"}) {
+        const double mass = name == "half" ? 1 : 2;
+        const auto &scenario = performance.at("scenarios").at(name);
+        require(scenario.at(load.mass_input) == mass / 8 &&
+                    scenario.at("mass") == mass &&
+                    scenario.at("acceleration") == 240 / mass &&
+                    scenario.at("range") == 100 / mass,
+                "Positive scenarios retain the unrounded input and numeric stats");
+      }
+
+      // A zero divisor at a genuinely positive mass is not F20, even though
+      // zero mass also makes this rule undefined for an empty scenario.
+      changed["formulas"]["acceleration"] =
+          Json::array({"div", "thrust",
+                       Json::array({"mul", "mass",
+                                    Json::array({"sub", "mass", 1})})});
+      const auto invalid = load_rules(canonical_json(changed), schema);
+      require(invalid.ok(), "The composed divisor must reach F10 evaluation");
+      const auto &error_report = perf(source, *invalid.value, schema, load.half);
+      const auto &error = formula_error_at(
+          error_report, "/formulas/acceleration",
+          "/performance/scenarios/current/acceleration");
+      require(error.at("details").at("operator") == "div" &&
+                  error.at("details").at("denominator") == 0 &&
+                  !has_issue(error_report, "stat_unavailable"),
+              "A zero divisor at one tonne is a strict formula error");
+    });
+  }
+
+  suite.run("F20 considers carried load across parent scenarios", [&] {
+    // The child (no carried craft) has zero dry mass and one tonne loaded
+    // mass. The parent uses that one tonne as its carried load. This makes
+    // its current and full mass zero, while empty and half are computable.
+    auto changed = active.data();
+    changed["formulas"]["dryMass"] = 0;
+    changed["formulas"]["loadedMass"] =
+        Json::array({"max", 0, Json::array({"sub", 1, "carriedLoadMass"})});
+    changed["formulas"]["deltaV"] = 0;
+    changed["formulas"]["fuelToDryMassRatio"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Carried-load-dependent mass rules must load");
+    const auto report = perf(
+        read("fixtures/v3/apsis-kestrel-tender-definition-v3.json"),
+        *loaded.value, schema,
+        LoadFractions{.cargo = 0, .jumpFuel = 0, .sublightFuel = 0});
+    require(report.at("pass") == true && !has_issue(report, "formula_error"),
+            "The zero-mass parent remains inspectable");
+    const auto &data = report.at("data");
+    const auto &performance = data.at("performance");
+    const auto &carried = performance.at("carriedCraft");
+    require(carried.size() == 1 &&
+                carried[0].at("performance").at("currentMass") == 1 &&
+                carried[0].at("performance").at("dryMass") == 0 &&
+                performance.at("carriedLoadMass") == 1 &&
+                data.at("definition").at("derived").at("currentMass") == 0,
+            "Parent overrides retain the child's independently loaded mass");
+    for (const std::string name : {"current", "full"}) {
+      const auto &scenario = performance.at("scenarios").at(name);
+      require(scenario.at("carriedLoadMass") == 1 && scenario.at("mass") == 0,
+              "These parent scenarios carry the full child load");
+      const auto path = "/performance/scenarios/" + name;
+      output_unavailable(report, path + "/acceleration", "acceleration");
+      output_unavailable(report, path + "/range", "range");
+    }
+    for (const std::string name : {"empty", "half"}) {
+      const double mass = name == "empty" ? 1 : 0.5;
+      const auto &scenario = performance.at("scenarios").at(name);
+      require(scenario.at("carriedLoadMass") == 1 - mass &&
+                  scenario.at("mass") == mass &&
+                  scenario.at("acceleration") == 240 / mass &&
+                  scenario.at("range") == 150 / mass,
+              "Other parent scenarios retain computable mass and stats");
+    }
+  });
+
   // Decisions: Luna, under owner delegation 2026-11-23. Expectations below
   // come from zero material, actual rule operands and the public n/a contract.
   suite.run("N1 literal zero-cell JSON agrees with blank authoring and round trips", [&] {
