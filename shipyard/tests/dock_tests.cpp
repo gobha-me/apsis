@@ -545,6 +545,113 @@ void port_airlock_without_command(const RulesSnapshot &active,
   require_port_checks(warning, true, 1, "PASS");
   require_airlock_issue(warning, "unreachable_component", "warning", 2, 4);
 }
+// Deduplication must distinguish both the module path and the fault code,
+// even when standalone validation emits neither of the supplemental findings.
+void overlapping_supplemental_faults(const RulesSnapshot &active,
+                                     const SchemaSet &schema) {
+  auto data = active.data();
+  data["validation"]["requiredSystems"]["ship"] =
+      Json::array({"reactor", "lifeSupport", "engine"});
+  data["validation"]["requiredAirlock"]["ship"] = false;
+  for (auto &part : data.at("parts")) {
+    if (part.at("id") == "airlock")
+      part["clearApproach"] = false;
+    // Make a test-only hangar with the very same centre as the port and a
+    // large enough envelope. Target kind is the only alignment distinction.
+    if (part.at("id") == "stationHangar") {
+      part["w"] = 1;
+      part["h"] = 1;
+      part["docking"]["maxWidthM"] = 30;
+      part["docking"]["maxLengthM"] = 30;
+    }
+  }
+
+  auto ship = blocked_port_visitor();
+  const auto clear_id = add_module(ship, "airlock", 2, 7, 1);
+  ship = aligned_visitor(std::move(ship));
+  auto &modules = ship["decks"][0]["modules"];
+  modules.erase(modules.begin()); // No command: neither hatch has crew access.
+  const auto station = orthogonal_station();
+  auto hangar_station = station;
+  hangar_station["decks"][0]["modules"].back()["type"] = "stationHangar";
+
+  for (bool legacy : {false, true}) {
+    auto configured_data = data;
+    if (legacy)
+      configured_data["docking"].erase("alignment");
+    const auto configured = load_rules(configured_data.dump(), schema);
+    require(configured.ok(), "Relaxed rules and the test-only hangar must load");
+    const auto &rules = *configured.value;
+    const auto standalone = validate(ship.dump(), rules, schema);
+    require(standalone.at("pass") == true &&
+                !has_issue(standalone, "unreachable_component") &&
+                !has_issue(standalone, "blocked_approach"),
+            "Both visitor faults must be specific to aligned port candidates");
+    require(validate(hangar_station.dump(), rules, schema).at("pass") == true,
+            "The alternative hangar host has valid structure");
+
+    const auto report = dock_at_port(station, ship, rules, schema);
+    require_port_checks(report, false, 2, "FAIL");
+    require_airlock_issue(report, "blocked_approach", "error", 2, 4);
+    require_airlock_issue(report, "unreachable_component", "error", 2, 4);
+    require_airlock_issue(report, "unreachable_component", "error", 4, clear_id);
+    require(!has_issue(report, "blocked_approach",
+                       "/visitor/blueprint/decks/0/modules/4"),
+            "Only the first airlock has an obstructed approach");
+
+    DockOptions options;
+    options.matchingAirlock = false;
+    const auto disabled = dock_at_port(station, ship, rules, schema, options);
+    const auto &ordinary = disabled.at("data").at("checks").at("a");
+    require(disabled.at("pass") == true && ordinary.at("status") == "PASS" &&
+                !has_issue(disabled, "blocked_approach") &&
+                !has_issue(disabled, "unreachable_component"),
+            "Disabling matching eliminates all and only the supplemental faults");
+
+    const auto hangar = dock_at_port(hangar_station, ship, rules, schema);
+    const auto &hangar_data = hangar.at("data");
+    const auto &hangar_checks = hangar_data.at("checks");
+    const auto &matching = hangar_checks.at("c");
+    require(hangar.at("pass") == false && hangar_data.at("pending") == true &&
+                hangar_data.at("target").at("kind") == "hangar" &&
+                hangar_data.at("hangar").at("widthLengthFit") == true &&
+                hangar_data.at("hangar").at("deckCountFits") == true &&
+                hangar_checks.at("a") == ordinary &&
+                hangar_checks.at("b").at("status") == "PASS" &&
+                hangar_checks.at("d").at("status") == "PASS" &&
+                matching.at("status") == "PENDING" &&
+                matching.at("details") == Json{{"airlockCount", 2},
+                                               {"compatibleInterfaceCount", 2},
+                                               {"exteriorOutwardCount", 2}} &&
+                has_issue(hangar, "pending_F21") &&
+                !has_issue(hangar, "pending_F19") &&
+                !has_issue(hangar, "blocked_approach") &&
+                !has_issue(hangar, "unreachable_component"),
+            "A geometrically aligned hangar retains ordinary structure and pending F21");
+
+    configured_data["validation"]["checks"]["unreachable_component"]["severity"] =
+        "warning";
+    const auto warning_rules = load_rules(configured_data.dump(), schema);
+    require(warning_rules.ok(), "The supplemental access warning must load");
+    const auto warning = dock_at_port(station, ship, *warning_rules.value, schema);
+    require_port_checks(warning, true, 2, "PASS");
+    require_airlock_issue(warning, "unreachable_component", "warning", 2, 4);
+    require_airlock_issue(warning, "unreachable_component", "warning", 4,
+                          clear_id);
+    require(!has_issue(warning, "blocked_approach"),
+            "The clear aligned candidate now satisfies every error-level rule");
+
+    configured_data["validation"]["checks"]["blocked_approach"]["severity"] =
+        "warning";
+    const auto both_rules = load_rules(configured_data.dump(), schema);
+    require(both_rules.ok(), "Both supplemental warning rules must load");
+    const auto both = dock_at_port(station, ship, *both_rules.value, schema);
+    require_port_checks(both, true, 2, "PASS");
+    require_airlock_issue(both, "blocked_approach", "warning", 2, 4);
+    require_airlock_issue(both, "unreachable_component", "warning", 2, 4);
+    require_airlock_issue(both, "unreachable_component", "warning", 4, clear_id);
+  }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -668,5 +775,7 @@ int main(int argc, char **argv) {
             [&] { ordinary_spare_airlock_fault(false, active, schema); });
   suite.run("aligned port airlock requires access without a command station",
             [&] { port_airlock_without_command(active, schema); });
+  suite.run("supplemental faults are distinct by code and module for ports only",
+            [&] { overlapping_supplemental_faults(active, schema); });
   return suite.finish();
 }
