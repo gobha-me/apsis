@@ -75,7 +75,10 @@ exact pending-F20 evaluations in DESIGN.md: those emit `pending_F20` and omit
 the values, including dependent values, without numeric substitutes. Blank
 sources use active defaults and retain their structural validation report.
 `blank_blueprint` throws `std::length_error` if generation would exceed 4096
-decks or 8 MiB of aggregate JSON-encoded deck-name content.
+decks or 8 MiB of aggregate JSON-encoded deck-name content. The optional third
+argument, `InputLimits`, can reduce the name-content budget through `maxBytes`
+but cannot raise it above 8 MiB. This budget excludes the enclosing JSON quotes
+and other blueprint fields; `maxNesting` has no effect on blank generation.
 
 See [CONTRACT.md](CONTRACT.md) for input, formula, migration, numeric comparison,
 and canonical serialization contracts. The five performance suites are listed

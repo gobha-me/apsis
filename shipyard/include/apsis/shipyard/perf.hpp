@@ -15,7 +15,9 @@ enum class BlankType { ship, station };
 // An empty blueprint using active defaults and the minimum deck count. This
 // authoring source does not imply structural approval or assign F20 values.
 // Throws std::length_error if generation would exceed 4096 decks or 8 MiB of
-// aggregate JSON-encoded deck-name content.
+// aggregate JSON-encoded deck-name content (excluding the enclosing quotes).
+// limits.maxBytes may lower, but not raise, this name-content budget; it is
+// not a limit on the serialized blueprint. limits.maxNesting is unused here.
 Json blank_blueprint(const RulesSnapshot& rules, BlankType type = BlankType::ship,
                      InputLimits limits = {});
 
