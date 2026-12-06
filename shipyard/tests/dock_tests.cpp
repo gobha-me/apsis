@@ -506,6 +506,116 @@ void component_only_port_obstruction(const RulesSnapshot &active,
   }
 }
 
+// Both rows of a rotated hatch's outward face must remain clear for
+// structural certification. A remote obstruction does not change its
+// exterior classification or centre distance; an adjacent one does.
+void rectangular_port_clearance(const RulesSnapshot &active,
+                                const SchemaSet &schema) {
+  auto data = active.data();
+  for (auto &part : data["parts"]) {
+    if (part.at("id") == "dockingPort")
+      part["h"] = 2;
+    if (part.at("id") == "airlock") {
+      part["w"] = 2;
+      part["clearApproach"] = false;
+    }
+  }
+  const auto station = dock_test::station(); // 1x2 port at (6,10).
+  auto visitor = aligned_visitor(); // Rotated 2x1 hatch at (6,10).
+  add_module(visitor, "airlock", 6, 14, 1); // Usable, but four cells away.
+
+  // The spurs are connected to the hull outside the hatch's two rows.
+  // Both leave the adjacent outward column x=5 open at y=10 and y=11,
+  // but intersect exactly one row of the hatch's approach at x=4.
+  auto first_row = visitor;
+  fill_rectangle(first_row, 4, 8, 2, 1);
+  fill_rectangle(first_row, 4, 9, 1, 2);
+  auto last_row = visitor;
+  fill_rectangle(last_row, 4, 13, 2, 1);
+  fill_rectangle(last_row, 4, 11, 1, 2);
+  auto adjacent = last_row;
+  fill_rectangle(adjacent, 5, 11, 1, 1);
+
+  for (const auto *severity : {"error", "warning"}) {
+    data["validation"]["checks"]["blocked_approach"]["severity"] = severity;
+    const auto loaded = load_rules(data.dump(), schema);
+    require(loaded.ok(), "The rectangular port and hatch rules load");
+    const auto &rules = *loaded.value;
+    require(validate(station.dump(), rules, schema).at("pass") == true,
+            "The rectangular station port has a clear approach and crew "
+            "access");
+
+    struct Placement {
+      const Json *ship;
+      bool exterior;
+      bool obstructed;
+    };
+    const std::array<Placement, 4> cases{{
+        {&visitor, true, false},
+        {&first_row, true, true},
+        {&last_row, true, true},
+        {&adjacent, false, true},
+    }};
+    for (const auto &[ship, exterior, obstructed] : cases) {
+      const auto standalone = validate(ship->dump(), rules, schema);
+      require(standalone.at("pass") == true &&
+                  !has_issue(standalone, "blocked_approach"),
+              "The clear, distant spare permits ordinary validation under "
+              "relaxed hatch rules");
+      for (const char disabled : {'-', 'a', 'c', 'd'}) {
+        DockOptions options;
+        if (disabled != '-')
+          disable(options, disabled);
+        const bool matching = disabled != 'c';
+        const bool structural = disabled != 'a';
+        const bool supplement =
+            matching && structural && exterior && obstructed;
+        const bool hard_clearance =
+            supplement && std::string_view(severity) == "error";
+        const bool mismatch = matching && !exterior;
+        const bool pass = !hard_clearance && !mismatch;
+        const auto report =
+            dock_at_port(station, *ship, rules, schema, options);
+        const auto &result = report.at("data");
+        const auto &checks = result.at("checks");
+        const auto &counts = checks.at("c").at("details");
+        require(
+            report.at("pass") == pass &&
+                report.at("status") == (pass ? "PASS" : "FAIL") &&
+                result.at("pending") == false && !result.contains("hangar") &&
+                checks.at("a").at("status") ==
+                    (!structural ? "DISABLED" : hard_clearance ? "FAIL" : "PASS") &&
+                checks.at("b").at("status") == "PASS" &&
+                checks.at("c").at("status") ==
+                    (!matching ? "DISABLED" : exterior ? "PASS" : "FAIL") &&
+                checks.at("d").at("status") ==
+                    (disabled == 'd' ? "DISABLED" : "PASS") &&
+                counts.at("airlockCount") == 2 &&
+                counts.at("compatibleInterfaceCount") == 2 &&
+                counts.at("exteriorOutwardCount") == (exterior ? 2 : 1) &&
+                counts.at("sameDeckExteriorCount") == (exterior ? 2 : 1) &&
+                counts.at("alignedAirlockCount") == (exterior ? 1 : 0) &&
+                has_issue(report, "dock_no_matching_airlock") == mismatch &&
+                !has_issue(report, "pending_F21"),
+            "An adjacent floor excludes the hatch; a remote floor affects "
+            "only structural clearance");
+        const auto &nested =
+            checks.at("a").at("details").at("structuralIssues");
+        const auto clearance = [](const Json &item) {
+          return item.at("code") == "blocked_approach";
+        };
+        for (const auto *issues : {&report.at("issues"), &nested})
+          require(std::count_if(issues->begin(), issues->end(), clearance) ==
+                      (supplement ? 1 : 0),
+                  "Only an aligned obstructed hatch produces supplemental "
+                  "clearance");
+        if (supplement)
+          require_airlock_issue(report, "blocked_approach", severity, 3, 4);
+      }
+    }
+  }
+}
+
 void split_airlock_faults(const RulesSnapshot &active, const SchemaSet &schema) {
   const auto docking_rules = airlock_without_part_clearance(active, schema);
   auto ship = blocked_port_visitor();
@@ -1317,6 +1427,8 @@ int main(int argc, char **argv) {
             [&] { supplemental_warning_candidate_scope(active, schema); });
   suite.run("aligned port approach detects component-only obstruction",
             [&] { component_only_port_obstruction(active, schema); });
+  suite.run("rotated aligned hatch clearance covers its complete outward face",
+            [&] { rectangular_port_clearance(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
   suite.run("aligned spare preserves an ordinarily blocked airlock error",
