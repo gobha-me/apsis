@@ -1423,6 +1423,114 @@ int main(int argc, char **argv) {
     suite.run("F18(" + std::string(1, check) + ") independent disable mutation",
               [&] { paired_mutation(check, active, schema); });
 
+  suite.run("port alignment preserves the ordinary required-airlock rule", [&] {
+    // With only a blocked exterior hatch, standalone validation must still
+    // diagnose the missing *usable* airlock. The part-level exemption removes
+    // the ordinary blocked_approach finding, not requiredAirlock. The aligned
+    // hatch then contributes its own clearance warning only during docking.
+    const auto station = orthogonal_station();
+    const auto ship = aligned_visitor(blocked_port_visitor());
+    auto data = airlock_without_part_clearance(active, schema).data();
+    data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+    constexpr std::string_view missing_path = "/visitor/blueprint/decks";
+    for (bool required : {true, false}) {
+      data["validation"]["requiredAirlock"]["ship"] = required;
+      for (const auto *severity : {"error", "warning"}) {
+        data["validation"]["checks"]["missing_airlock"]["severity"] = severity;
+        const auto configured = load_rules(data.dump(), schema);
+        require(configured.ok(), "Required-airlock rule variations must load");
+        const auto &rules = *configured.value;
+        require(validate(station.dump(), rules, schema).at("pass") == true,
+                "Host structure is unaffected by the visitor rule");
+        const auto standalone = validate(ship.dump(), rules, schema);
+        const bool ordinary_error =
+            required && std::string_view(severity) == "error";
+        require(standalone.at("pass") == !ordinary_error &&
+                    !has_issue(standalone, "blocked_approach") &&
+                    has_issue(standalone, "missing_airlock",
+                              "/blueprint/decks") == required,
+                "Ordinary validation distinguishes required usable airlocks "
+                "from the part-level clearance check");
+
+        const auto missing = [](const Json &item) {
+          return item.at("code") == "missing_airlock";
+        };
+        Json ordinary_issue;
+        if (required) {
+          const auto &issues = standalone.at("issues");
+          const auto found =
+              std::find_if(issues.begin(), issues.end(), missing);
+          require(found != issues.end() &&
+                      std::count_if(issues.begin(), issues.end(), missing) ==
+                          1 &&
+                      found->at("severity") == severity &&
+                      found->at("details").at("rule") ==
+                          "/validation/checks/missing_airlock",
+                  "The standalone finding retains its own configured severity");
+          ordinary_issue = *found;
+          ordinary_issue["path"] = missing_path;
+        }
+
+        for (bool structural : {false, true}) {
+          for (bool matching : {false, true}) {
+            DockOptions options;
+            options.structural = structural;
+            options.matchingAirlock = matching;
+            const auto report =
+                dock_at_port(station, ship, rules, schema, options);
+            const auto &result = report.at("data");
+            const auto &checks = result.at("checks");
+            const auto &nested =
+                checks.at("a").at("details").at("structuralIssues");
+            const bool pass = !structural || !ordinary_error;
+            const bool supplement = structural && matching;
+            require(report.at("pass") == pass &&
+                        report.at("status") == (pass ? "PASS" : "FAIL") &&
+                        result.at("pending") == false &&
+                        checks.at("a").at("status") == (!structural ? "DISABLED"
+                                                        : pass      ? "PASS"
+                                                                    : "FAIL") &&
+                        checks.at("b").at("status") == "PASS" &&
+                        checks.at("c").at("status") ==
+                            (matching ? "PASS" : "DISABLED") &&
+                        checks.at("c").at("details").at(
+                            "alignedAirlockCount") == 1 &&
+                        checks.at("d").at("status") == "PASS" &&
+                        !has_issue(report, "dock_no_matching_airlock") &&
+                        !has_issue(report, "pending_F21"),
+                    "A resolved geometric match cannot override ordinary "
+                    "airlock legality");
+
+            const auto require_missing = [&](const Json &issues,
+                                             bool expected) {
+              require(std::count_if(issues.begin(), issues.end(), missing) ==
+                          (expected ? 1 : 0),
+                      "The ordinary required-airlock finding is neither lost "
+                      "nor duplicated");
+              if (expected)
+                require(*std::find_if(issues.begin(), issues.end(), missing) ==
+                            ordinary_issue,
+                        "Docking keeps the exact standalone issue with the "
+                        "visitor prefix");
+            };
+            require_missing(nested, required);
+            require_missing(report.at("issues"), required && structural);
+            const auto blocked = [](const Json &item) {
+              return item.at("code") == "blocked_approach";
+            };
+            for (const auto *issues : {&nested, &report.at("issues")})
+              require(std::count_if(issues->begin(), issues->end(), blocked) ==
+                          (supplement ? 1 : 0),
+                      "Only enabled aligned structural checking adds the "
+                      "clearance warning");
+            if (supplement)
+              require_airlock_issue(report, "blocked_approach", "warning", 3,
+                                    4);
+          }
+        }
+      }
+    }
+  });
   suite.run("structural check covers host faults too", [&] {
     auto host = orthogonal_station();
     host["decks"][0]["floors"].erase("5,3");
