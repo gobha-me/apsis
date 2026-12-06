@@ -1442,6 +1442,89 @@ int main() {
               "Omitting the optional policy preserves the entire docking outcome");
     }
   });
+  suite.run("custom interface identifiers match exactly before centre distance", [&] {
+    // These are three distinct, declared interfaces, not aliases. All three
+    // visitor hatches have clear, reachable exterior approaches. Only the
+    // prefix and case variants are within one cell of the selected port.
+    auto data = orthogonal.data();
+    for (const auto *name : {"Survey_2", "survey_2", "Survey_20"})
+      data["docking"]["interfaces"].push_back(name);
+    for (auto &part : data["parts"])
+      if (part.at("id") == "dockingPort" || part.at("id") == "airlock")
+        part["docking"]["interface"] = "Survey_2";
+    const auto configured = changed_rules(data, schema);
+    auto station = orthogonal_station();
+    auto visitor = aligned_visitor();
+    visitor["decks"][0]["modules"][3]["interface"] = "survey_2";
+    add_module(visitor, "airlock", 6, 11, 1, "Survey_20");
+    add_module(visitor, "airlock", 6, 9, 1);
+
+    require(validate(visitor.dump(), configured, schema).at("pass") == true,
+            "All three catalogue-defined interfaces are valid visitor geometry");
+
+    struct Target {
+      const char *interface;
+      bool aligns;
+    };
+    for (const auto &[interface, aligns] : std::array<Target, 3>{{
+             {"Survey_2", false}, {"survey_2", true}, {"Survey_20", true}}}) {
+      station["decks"][0]["modules"].back()["interface"] = interface;
+      require(validate(station.dump(), configured, schema).at("pass") == true,
+              "Each declared interface is valid on the selected host port");
+
+      const auto report = dock_at_port(station, visitor, configured, schema);
+      const auto &result = report.at("data");
+      const auto &checks = result.at("checks");
+      auto details = port_policy_details();
+      details.update({{"airlockCount", 3},
+                      {"compatibleInterfaceCount", 1},
+                      {"exteriorOutwardCount", 1},
+                      {"sameDeckExteriorCount", 1},
+                      {"alignedAirlockCount", aligns ? 1 : 0}});
+      require(report.at("status") == (aligns ? "PASS" : "FAIL") &&
+                  report.at("pass") == aligns &&
+                  result.at("pending") == false &&
+                  result.at("target").at("interface") == interface &&
+                  checks.at("c") == Json{{"enabled", true},
+                                         {"status", aligns ? "PASS" : "FAIL"},
+                                         {"details", details}} &&
+                  !has_issue(report, "pending_F21"),
+              "Only identical interface tokens contribute to the axial match");
+      for (const auto *other : {"a", "b", "d"})
+        require(checks.at(other).at("status") == "PASS",
+                "Interface selection must not disturb independent checks");
+
+      const auto &issues = report.at("issues");
+      const auto match_failure = [](const Json &item) {
+        return item.at("code") == "dock_no_matching_airlock";
+      };
+      require(std::count_if(issues.begin(), issues.end(), match_failure) ==
+                  (aligns ? 0 : 1),
+              "Only the distant, exactly compatible hatch fails matching");
+      if (!aligns) {
+        const auto failed = std::find_if(issues.begin(), issues.end(), match_failure);
+        auto expected = port_policy_details();
+        expected.update({{"check", "c"}, {"interface", interface}});
+        require(failed->at("severity") == "error" &&
+                    failed->at("path") == "/visitor/blueprint/decks" &&
+                    failed->at("details") == expected,
+                "The alignment fault preserves the exact custom interface");
+      }
+
+      DockOptions options;
+      options.matchingAirlock = false;
+      const auto disabled =
+          dock_at_port(station, visitor, configured, schema, options);
+      require(disabled.at("pass") == true &&
+                  disabled.at("data").at("pending") == false &&
+                  disabled.at("data").at("checks").at("c") ==
+                      Json{{"enabled", false},
+                           {"status", "DISABLED"},
+                           {"details", details}} &&
+                  !has_issue(disabled, "dock_no_matching_airlock"),
+              "Disabling the check retains exact counts for custom interfaces");
+    }
+  });
   suite.run("saved docking geometry is recalculated under active rules", [&] {
     const auto station = orthogonal_station();
     const auto visitor = aligned_visitor();
