@@ -336,6 +336,91 @@ void spare_airlock_alignment_boundary(const RulesSnapshot &active,
           "A cargo port can use the clear cargo airlock at the same position");
 }
 
+// Even warning-level supplemental diagnostics belong only to eligible port
+// candidates. An independent ordinary warning must survive the same filters.
+void supplemental_warning_candidate_scope(const RulesSnapshot &active,
+                                          const SchemaSet &schema) {
+  auto data = active.data();
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto ordinary = load_rules(data.dump(), schema);
+  require(ordinary.ok(), "The ordinary clearance warning rules load");
+  const auto relaxed = airlock_without_part_clearance(*ordinary.value, schema);
+  const auto station = orthogonal_station();
+  auto baseline = blocked_port_visitor();
+  add_module(baseline, "airlock", 2, 7, 1);
+  baseline = aligned_visitor(std::move(baseline));
+
+  struct CandidateCase {
+    const char *name;
+    int y;
+    const char *interface;
+    bool inward;
+    int compatible;
+    int exterior;
+    int aligned;
+  };
+  // The clear spare at (6,12) remains one cell from the port throughout.
+  // The blocked candidate's spur crosses its approach at both y=9 and y=10.
+  constexpr std::array<CandidateCase, 4> cases{{
+      {"eligible", 10, "standard", false, 2, 2, 2},
+      {"incompatible", 10, "cargo", false, 1, 1, 1},
+      {"inward", 10, "standard", true, 2, 1, 1},
+      {"beyond the bound", 9, "standard", false, 2, 2, 1},
+  }};
+  for (const auto &input : cases) {
+    auto ship = baseline;
+    auto &blocked = ship["decks"][0]["modules"][3];
+    blocked["y"] = input.y;
+    blocked["interface"] = input.interface;
+    if (input.inward)
+      fill_rectangle(ship, 5, 10, 1, 1);
+    const std::string context = input.name;
+    for (bool part_clearance : {false, true}) {
+      const auto &rules = part_clearance ? *ordinary.value : relaxed;
+      const auto standalone = validate(ship.dump(), rules, schema);
+      require(standalone.at("pass") == true &&
+                  has_issue(standalone, "blocked_approach") == part_clearance,
+              context + ": only ordinary clearance applies to standalone input");
+
+      for (bool matching : {false, true}) {
+        DockOptions options;
+        options.matchingAirlock = matching;
+        const auto report = dock_at_port(station, ship, rules, schema, options);
+        const auto &result = report.at("data");
+        const auto &checks = result.at("checks");
+        const auto &alignment = checks.at("c");
+        const auto &counts = alignment.at("details");
+        require(report.at("pass") == true && result.at("pending") == false &&
+                    checks.at("a").at("status") == "PASS" &&
+                    checks.at("b").at("status") == "PASS" &&
+                    checks.at("d").at("status") == "PASS" &&
+                    alignment.at("status") == (matching ? "PASS" : "DISABLED") &&
+                    counts.at("airlockCount") == 2 &&
+                    counts.at("compatibleInterfaceCount") == input.compatible &&
+                    counts.at("exteriorOutwardCount") == input.exterior &&
+                    counts.at("sameDeckExteriorCount") == input.exterior &&
+                    counts.at("alignedAirlockCount") == input.aligned &&
+                    !has_issue(report, "dock_no_matching_airlock") &&
+                    !has_issue(report, "pending_F21"),
+                context + ": the clear spare independently certifies the port");
+        const bool expect_warning =
+            part_clearance || (matching && input.aligned == 2);
+        const auto &nested = checks.at("a").at("details").at("structuralIssues");
+        for (const auto *issues : {&report.at("issues"), &nested}) {
+          const auto count = std::count_if(
+              issues->begin(), issues->end(), [](const Json &item) {
+                return item.at("code") == "blocked_approach";
+              });
+          require(count == (expect_warning ? 1 : 0),
+                  context + ": only eligible candidates get supplemental warnings");
+        }
+        if (expect_warning)
+          require_airlock_issue(report, "blocked_approach", "warning", 3, 4);
+      }
+    }
+  }
+}
+
 // A component can obstruct the outward approach even if its underlying hull
 // floor is missing. Demoting invalid_blueprint lets us isolate that obstruction
 // without relying on the usual floor-based clearance fixtures.
@@ -1228,6 +1313,8 @@ int main(int argc, char **argv) {
       });
   suite.run("ordinary clearance survives the transition to failed alignment",
             [&] { clearance_alignment_transition(active, schema); });
+  suite.run("supplemental clearance warnings respect candidate filters",
+            [&] { supplemental_warning_candidate_scope(active, schema); });
   suite.run("aligned port approach detects component-only obstruction",
             [&] { component_only_port_obstruction(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
