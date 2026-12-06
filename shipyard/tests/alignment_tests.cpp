@@ -2138,6 +2138,106 @@ int main() {
               false, 1, 1, 0, 0, 0);
     }
   });
+  suite.run("partial hatch support and outward-face occupancy are independent", [&] {
+    auto rule_data = orthogonal.data();
+    dimensions(rule_data, 1, 1, 2, 1);
+    const auto station = orthogonal_station();
+    // The 2x1 catalogue hatch rotates to 1x2 at (6,10). Its centre
+    // (6.5,11) is half a cell from the port centre (6.5,11.5).
+    // A second, usable hatch is well outside the alignment bound.
+    auto baseline = aligned_visitor();
+    add_module(baseline, "airlock", 6, 14, 1);
+    for (const std::string severity : {"error", "warning"}) {
+      rule_data["validation"]["checks"]["invalid_blueprint"]["severity"] =
+          severity;
+      const auto configured = changed_rules(rule_data, schema);
+      require(validate(station.dump(), configured, schema).at("pass") == true &&
+                  validate(baseline.dump(), configured, schema).at("pass") == true,
+              "The supported rotated hatch and its distant spare are valid");
+      for (bool supported : {true, false}) {
+        for (bool exterior : {true, false}) {
+          auto visitor = baseline;
+          auto &floors = visitor["decks"][0]["floors"];
+          if (!supported)
+            floors.erase("6,11"); // A footprint cell, not an outward-face cell.
+          if (!exterior)
+            floors["5,10"] = true; // Adjacent to the still-supported half.
+
+          const auto standalone = validate(visitor.dump(), configured, schema);
+          const bool ordinary_failure =
+              (!supported && severity == "error") || !exterior;
+          require(standalone.at("pass") == !ordinary_failure,
+                  "Only the requested footprint or approach faults block validation");
+          Json expected = Json::array();
+          for (const auto &item : standalone.at("issues")) {
+            if (item.at("code") != "missing_floor" &&
+                item.at("code") != "blocked_approach")
+              continue;
+            const bool support_issue = item.at("code") == "missing_floor";
+            require((support_issue ? !supported : !exterior) &&
+                        item.at("path") == "/blueprint/decks/0/modules/3" &&
+                        item.at("severity") == (support_issue ? severity : "error") &&
+                        item.at("details") ==
+                            Json{{"deck", 0}, {"moduleId", 4},
+                                 {"rule", support_issue
+                                              ? "/validation/checks/invalid_blueprint"
+                                              : "/validation/checks/blocked_approach"}},
+                    "Ordinary findings identify the rotated hatch and active rule");
+            auto prefixed = item;
+            prefixed["path"] = "/visitor" + item.at("path").get<std::string>();
+            expected.push_back(std::move(prefixed));
+          }
+          require(expected.size() == static_cast<std::size_t>(!supported) +
+                                         static_cast<std::size_t>(!exterior),
+                  "Exactly the independently introduced ordinary faults are present");
+          auto details = port_policy_details();
+          details.update({{"airlockCount", 2}, {"compatibleInterfaceCount", 2},
+                          {"exteriorOutwardCount", exterior ? 2 : 1},
+                          {"sameDeckExteriorCount", exterior ? 2 : 1},
+                          {"alignedAirlockCount", exterior ? 1 : 0}});
+          for (bool structural : {true, false}) {
+            for (bool matching : {true, false}) {
+              DockOptions options;
+              options.structural = structural;
+              options.matchingAirlock = matching;
+              const auto report = dock_at_port(station, visitor, configured,
+                                               schema, options);
+              const auto &data = report.at("data");
+              const auto &checks = data.at("checks");
+              const bool pass = !(structural && ordinary_failure) &&
+                                !(matching && !exterior);
+              require(report.at("pass") == pass &&
+                          report.at("status") == (pass ? "PASS" : "FAIL") &&
+                          data.at("pending") == false &&
+                          checks.at("a").at("status") ==
+                              (!structural ? "DISABLED" : ordinary_failure ? "FAIL" : "PASS") &&
+                          checks.at("c").at("status") ==
+                              (!matching ? "DISABLED" : exterior ? "PASS" : "FAIL") &&
+                          checks.at("c").at("details") == details &&
+                          checks.at("b").at("status") == "PASS" &&
+                          checks.at("d").at("status") == "PASS" &&
+                          has_issue(report, "dock_no_matching_airlock") ==
+                              (matching && !exterior) &&
+                          !has_issue(report, "pending_F21"),
+                      "Centre alignment is independent of hull support but requires an exterior face");
+              const auto faults = [](const Json &issues) {
+                Json result = Json::array();
+                for (const auto &item : issues)
+                  if (item.at("code") == "missing_floor" ||
+                      item.at("code") == "blocked_approach")
+                    result.push_back(item);
+                return result;
+              };
+              require(faults(checks.at("a").at("details").at("structuralIssues")) == expected &&
+                          faults(report.at("issues")) ==
+                              (structural ? expected : Json::array()),
+                      "Ordinary support and clearance findings are retained exactly, without supplements");
+            }
+          }
+        }
+      }
+    }
+  });
   suite.run(
       "grid corners certify independent outward headings and axial bounds",
       [&] {
