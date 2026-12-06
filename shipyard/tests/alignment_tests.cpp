@@ -404,6 +404,97 @@ int main() {
                 !has_issue(out_of_range, "blocked_approach"),
             "An empty aligned set does not synthesize an ordinary structural error");
   });
+  suite.run("ports use the last allowed deck without a hangar deck cap", [&] {
+    const auto max_decks =
+        orthogonal.data().at("limits").at("maxDecks").get<std::size_t>();
+    require(max_decks == 5, "The active blueprint limit permits five decks");
+    const auto top = max_decks - 1;
+
+    // Each added deck shares a ladder coordinate with its neighbors. The
+    // whole stack is usable, rather than relying on disabled structural checks
+    // to exercise a high deck index. All upper decks have identical labels.
+    auto station = orthogonal_station();
+    auto visitor = aligned_visitor();
+    add_module(station, "ladder", 8, 10);
+    add_module(visitor, "ladder", 8, 10);
+    std::uint64_t upper_port = 0;
+    for (std::size_t deck = 1; deck < max_decks; ++deck) {
+      auto upper_host = blank("station");
+      upper_host["nextId"] = station.at("nextId");
+      fill_rectangle(upper_host, 6, 10, 3, 2);
+      add_module(upper_host, "ladder", 8, 10);
+      if (deck == top)
+        upper_port = add_module(upper_host, "dockingPort", 6, 11);
+      station["nextId"] = upper_host.at("nextId");
+      station["decks"].push_back(upper_host.at("decks")[0]);
+
+      auto upper_visitor = blank();
+      upper_visitor["nextId"] = visitor.at("nextId");
+      fill_rectangle(upper_visitor, 6, 10, 3, 4);
+      add_module(upper_visitor, "ladder", 8, 10);
+      if (deck == top - 1)
+        add_module(upper_visitor, "airlock", 6, 11, 1); // Coincident, wrong deck.
+      if (deck == top)
+        add_module(upper_visitor, "airlock", 6, 13, 1); // Two cells away.
+      visitor["nextId"] = upper_visitor.at("nextId");
+      visitor["decks"].push_back(upper_visitor.at("decks")[0]);
+    }
+    require(validate(station.dump(), orthogonal, schema).at("pass") == true,
+            "The five-deck station has valid structure and a reachable top port");
+
+    const auto check_port = [&](const Json &host, std::size_t deck,
+                                std::uint64_t port, const Json &ship, bool fits,
+                                int candidates, int same_deck) {
+      require(validate(ship.dump(), orthogonal, schema).at("pass") == true,
+              "Visitor ladder routes and exterior airlocks remain valid");
+      const auto report = dock(host.dump(), deck, port, ship.dump(), orthogonal,
+                               schema);
+      const auto &data = report.at("data");
+      const auto &checks = data.at("checks");
+      auto details = port_policy_details();
+      details.update({{"airlockCount", candidates},
+                      {"compatibleInterfaceCount", candidates},
+                      {"exteriorOutwardCount", candidates},
+                      {"sameDeckExteriorCount", same_deck},
+                      {"alignedAirlockCount", fits ? 1 : 0}});
+      require(data.at("target").at("deck") == deck &&
+                  data.at("target").at("moduleId") == port &&
+                  checks.at("c").at("enabled") == true &&
+                  checks.at("c").at("status") == (fits ? "PASS" : "FAIL") &&
+                  checks.at("c").at("details") == details &&
+                  report.at("pass") == fits &&
+                  report.at("status") == (fits ? "PASS" : "FAIL") &&
+                  data.at("pending") == false &&
+                  !data.contains("hangar") &&
+                  has_issue(report, "dock_no_matching_airlock",
+                            "/visitor/blueprint/decks") == !fits &&
+                  !has_issue(report, "pending_F21") &&
+                  !has_issue(report, "dock_hangar_deck_limit"),
+              "Only actual same-index centres determine port alignment, "
+              "even above the stock hangar deck limit");
+      for (const auto *other : {"a", "b", "d"})
+        require(checks.at(other).at("enabled") == true &&
+                    checks.at(other).at("status") == "PASS",
+                "Every other default docking check remains satisfied");
+    };
+
+    check_port(station, top, upper_port, visitor, false, 3, 1);
+    visitor["decks"][top]["modules"].back()["y"] = 12;
+    check_port(station, top, upper_port, visitor, true, 3, 1);
+    visitor["decks"][top]["modules"].back()["y"] = 13;
+
+    // The penultimate deck still has the coincident candidate. Removing
+    // the last deck must yield a definite mismatch, not reuse that candidate.
+    auto shorter = visitor;
+    shorter["decks"].erase(shorter["decks"].end() - 1);
+    check_port(station, top, upper_port, shorter, false, 2, 0);
+
+    // Swapping two identical-label decks preserves their ladder stack and
+    // all modules. Only the array index of each top candidate changes.
+    std::swap(visitor["decks"][top - 1], visitor["decks"][top]);
+    check_port(station, top, upper_port, visitor, true, 3, 1);
+    check_port(orthogonal_station(), 0, 5, visitor, true, 3, 1);
+  });
   suite.run("alignment uses the selected port centre", [&] {
     auto station = blank("station");
     const auto near_port = add_module(station, "dockingPort", 10, 10);
