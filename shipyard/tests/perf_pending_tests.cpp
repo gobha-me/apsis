@@ -570,6 +570,64 @@ int main() {
     }
   });
 
+  // The stock compact engine contributes the least positive burn rate,
+  // 0.001 t/s. An interval strictly between zero and that contribution
+  // contains no attainable nonzero burn rate, even with mixed engines.
+  for (const double upper : {0.0005, 0.001, 0.0015}) {
+    suite.run("burn-rate window with upper bound " + std::to_string(upper), [&] {
+      auto changed = active.data();
+      const auto divisor = Json::array(
+          {"max", 0, Json::array({"min", "burnRate",
+                                 Json::array({"sub", upper, "burnRate"})})});
+      changed["formulas"]["burnSeconds"] = Json::array({"div", 1, divisor});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "The narrow burn-rate window must load as real rules");
+      constexpr auto output = "/performance/sublight/fullBurnSeconds";
+      constexpr double compact_rate = 0.001;
+      const bool attainable = upper > compact_rate;
+
+      const auto control = perf(read("fixtures/v3/apsis-skiff-definition-v3.json"),
+                                *loaded.value, schema);
+      if (attainable) {
+        require(control.at("pass") == true && !has_issue(control, "stat_unavailable"),
+                "The stock compact engine must compute a burn time inside the window");
+        const auto &sublight = control.at("data").at("performance").at("sublight");
+        require(sublight.at("burnRate") == compact_rate &&
+                    numerically_equal(sublight.at("fullBurnSeconds").get<double>(),
+                                      1 / (upper - compact_rate), *loaded.value) &&
+                    sublight.at("currentBurnSeconds") == sublight.at("fullBurnSeconds"),
+                "Both powered burn times must equal the reciprocal of the positive divisor");
+      } else {
+        const auto &error = formula_error_at(control, "/formulas/burnSeconds", output);
+        require(error.at("details").at("denominator") == 0,
+                "The smallest stock engine cannot resolve this window");
+      }
+
+      for (const auto &source : {
+               canonical_json(blank_blueprint(*loaded.value)),
+               read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json")}) {
+        const auto report = perf(source, *loaded.value, schema);
+        if (attainable) {
+          require(!has_issue(report, "formula_error"),
+                  "A real engine witness makes missing-engine burn times unavailable");
+          output_unavailable(report, output, "burnSeconds");
+          output_unavailable(report, "/performance/sublight/currentBurnSeconds", "burnSeconds");
+        } else {
+          const auto &error = formula_error_at(report, "/formulas/burnSeconds", output);
+          require(error.at("details").at("operator") == "div" &&
+                      error.at("details").at("denominator") == 0,
+                  "A window with no attainable positive burn rate remains F10");
+          require(std::none_of(report.at("issues").begin(), report.at("issues").end(),
+                              [&](const Json &entry) {
+                                return entry.at("code") == "stat_unavailable" &&
+                                       entry.at("path") == output;
+                              }),
+                  "A continuous but unattainable burn rate must not justify n/a");
+        }
+      }
+    });
+  }
+
   suite.run("a burn-rate divisor beyond the stock input bounds remains F10", [&] {
     auto changed = active.data();
     // Even one stock engine per grid cell across all five decks gives at most
