@@ -1578,6 +1578,91 @@ int main() {
                 report.at("data").at("checks").at("c").at("status") == "PASS",
             "Large aligned ships certify at a port without an invented size cap");
   });
+  suite.run("complete docking keeps full-width sparse-grid coordinates", [&] {
+    constexpr std::uint64_t high = 1ULL << 32;
+    // Translate every floor and module together to retain the complete
+    // crew routes and clear approaches. A shift of 2^32 preserves all low
+    // 32 bits, so a distant visitor must not appear locally aligned.
+    const auto translate = [](Json design, std::uint64_t dx,
+                              std::uint64_t dy) {
+      for (auto &deck : design["decks"]) {
+        Json floors = Json::object();
+        for (const auto &[key, value] : deck.at("floors").items()) {
+          const auto comma = key.find(',');
+          const auto x = std::stoull(key.substr(0, comma)) + dx;
+          const auto y = std::stoull(key.substr(comma + 1)) + dy;
+          floors[std::to_string(x) + "," + std::to_string(y)] = value;
+        }
+        deck["floors"] = std::move(floors);
+        for (auto &module : deck["modules"]) {
+          module["x"] = module.at("x").get<std::uint64_t>() + dx;
+          module["y"] = module.at("y").get<std::uint64_t>() + dy;
+        }
+      }
+      return design;
+    };
+
+    struct Placement {
+      std::uint64_t dx;
+      std::uint64_t dy;
+      bool fits;
+    };
+    // The local port is at (6,11), and the visitor airlock is at (6,10).
+    // These offsets give inclusive endpoints, coincidence, displacement
+    // beyond one cell, and a diagonal despite a shared low-bit origin.
+    constexpr std::array<Placement, 7> placements{{
+        {0, 0, true}, {0, 1, true}, {0, 2, true}, {0, 3, false},
+        {1, 0, false}, {1, 1, true}, {2, 1, false},
+    }};
+
+    for (bool high_x : {true, false}) {
+      auto data = orthogonal.data();
+      // Keep the grid capacity in the supported exact integer range. Only
+      // the authored hull cells are present, even on this very wide grid.
+      data["grid"] = {{"w", high_x ? high + 64 : 64},
+                      {"h", high_x ? 64 : high + 64}};
+      const auto configured = changed_rules(data, schema);
+      const auto dx = high_x ? high : 0;
+      const auto dy = high_x ? 0 : high;
+      const auto local_host = orthogonal_station();
+      const auto local_ship = aligned_visitor();
+      const auto distant_host = translate(local_host, dx, dy);
+      const auto distant_ship = translate(local_ship, dx, dy);
+
+      const auto check = [&](const Json &station, const Json &visitor,
+                             bool fits) {
+        require(validate(station.dump(), configured, schema).at("pass") == true &&
+                    validate(visitor.dump(), configured, schema).at("pass") == true,
+                "Sparse placement must preserve both complete designs");
+        const auto report = dock_at_port(station, visitor, configured, schema);
+        certified_candidate_outcome(report, fits, 1);
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled =
+            dock_at_port(station, visitor, configured, schema, options);
+        const auto &checks = report.at("data").at("checks");
+        const auto &disabled_checks = disabled.at("data").at("checks");
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("pending") == false &&
+                    disabled_checks.at("c").at("enabled") == false &&
+                    disabled_checks.at("c").at("status") == "DISABLED" &&
+                    disabled_checks.at("c").at("details") ==
+                        checks.at("c").at("details") &&
+                    !has_issue(disabled, "dock_no_matching_airlock") &&
+                    !has_issue(disabled, "pending_F21"),
+                "Only enabled matching can reject the sparse placement");
+        for (const auto *other : {"a", "b", "d"})
+          require(disabled_checks.at(other) == checks.at(other),
+                  "Translation and matching do not change the other checks");
+      };
+
+      for (const auto &[x, y, fits] : placements)
+        check(distant_host, translate(distant_ship, x, y), fits);
+      check(local_host, distant_ship, false);
+      check(distant_host, local_ship, false);
+    }
+  });
   suite.run("sparse grid preserves the exact one-cell port boundary", [&] {
     constexpr std::uint64_t base = 1ULL << 52;
     auto data = active.data();
