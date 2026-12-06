@@ -498,6 +498,103 @@ int main() {
     std::reverse(modules.begin(), modules.end());
     outcome(run(station, visitor, orthogonal, schema), true, 6, 5, 4, 3, 1);
   });
+  suite.run("port alignment uses effective interfaces with and without policy", [&] {
+    auto data = orthogonal.data();
+    // Keep the global default standard, but make both catalog entries cargo.
+    // An omitted module interface must use its own part's interface, while an
+    // explicit override takes precedence over that catalog entry.
+    for (auto &part : data["parts"])
+      if (part.at("id") == "dockingPort" || part.at("id") == "airlock")
+        part["docking"]["interface"] = "cargo";
+    const auto configured = changed_rules(data, schema);
+    data["docking"].erase("alignment");
+    const auto legacy = changed_rules(data, schema);
+
+    struct Placement {
+      const char *port_override;
+      const char *airlock_override;
+      const char *target_interface;
+      int y;
+      bool compatible;
+      bool aligned;
+    };
+    // The host centre is (6.5,11.5); y=10 and y=9 give respectively
+    // one and two cells of axial separation. Neither moves the airlock
+    // off the visitor's clear, reachable left edge.
+    constexpr std::array<Placement, 7> placements{{
+        {"", "", "cargo", 10, true, true},
+        {"", "", "cargo", 9, true, false},
+        {"", "standard", "cargo", 10, false, false},
+        {"standard", "", "standard", 10, false, false},
+        {"standard", "standard", "standard", 10, true, true},
+        {"cargo", "cargo", "cargo", 10, true, true},
+        {"standard", "standard", "standard", 9, true, false}
+    }};
+    for (const auto &[port_override, airlock_override, target_interface, y,
+                      compatible, aligned] : placements) {
+      auto station = orthogonal_station();
+      auto visitor = aligned_visitor();
+      auto &port = station["decks"][0]["modules"].back();
+      auto &airlock = visitor["decks"][0]["modules"][3];
+      if (*port_override)
+        port["interface"] = port_override;
+      if (*airlock_override)
+        airlock["interface"] = airlock_override;
+      airlock["y"] = y;
+
+      require(validate(station.dump(), configured, schema).at("pass") == true &&
+                  validate(visitor.dump(), configured, schema).at("pass") == true,
+              "Interface and distance variations keep both designs structurally valid");
+      auto expected = port_policy_details();
+      expected.update({{"airlockCount", 1},
+                       {"compatibleInterfaceCount", compatible ? 1 : 0},
+                       {"exteriorOutwardCount", compatible ? 1 : 0},
+                       {"sameDeckExteriorCount", compatible ? 1 : 0},
+                       {"alignedAirlockCount", aligned ? 1 : 0}});
+      auto explicit_report = dock_at_port(station, visitor, configured, schema);
+      const auto &result = explicit_report.at("data");
+      const auto &checks = result.at("checks");
+      require(explicit_report.at("pass") == aligned &&
+                  explicit_report.at("status") == (aligned ? "PASS" : "FAIL") &&
+                  result.at("pending") == false &&
+                  result.at("target").at("interface") == target_interface &&
+                  checks.at("c").at("enabled") == true &&
+                  checks.at("c").at("status") == (aligned ? "PASS" : "FAIL") &&
+                  checks.at("c").at("details") == expected &&
+                  !has_issue(explicit_report, "pending_F21"),
+              "Matching uses each effective interface before the axial-distance test");
+      for (const auto *other : {"a", "b", "d"})
+        require(checks.at(other).at("status") == "PASS",
+                "Only matching may prevent certification for these placements");
+
+      const auto &issues = explicit_report.at("issues");
+      const auto matching_issue = [](const Json &item) {
+        return item.at("code") == "dock_no_matching_airlock";
+      };
+      require(std::count_if(issues.begin(), issues.end(), matching_issue) ==
+                  (aligned ? 0 : 1),
+              "Exactly one matching diagnostic accompanies a definite failure");
+      if (!aligned) {
+        const auto found = std::find_if(issues.begin(), issues.end(), matching_issue);
+        auto details = port_policy_details();
+        details.update({{"check", "c"}, {"interface", target_interface}});
+        require(found->at("severity") == "error" &&
+                    found->at("path") == "/visitor/blueprint/decks" &&
+                    found->at("details") == details,
+                "Failure identifies the selected port's effective required interface");
+      }
+
+      auto legacy_report = dock_at_port(station, visitor, legacy, schema);
+      require(explicit_report.at("rulesSha256") == configured.sha256() &&
+                  legacy_report.at("rulesSha256") == legacy.sha256() &&
+                  configured.sha256() != legacy.sha256(),
+              "The distinct loaded rule snapshots retain their own identities");
+      explicit_report.erase("rulesSha256");
+      legacy_report.erase("rulesSha256");
+      require(explicit_report == legacy_report,
+              "Omitting the optional policy preserves the entire docking outcome");
+    }
+  });
   suite.run("disabled c suppresses only its own decision and finding", [&] {
     auto options = isolated();
     options.matchingAirlock = false;
