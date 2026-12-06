@@ -1531,6 +1531,122 @@ int main(int argc, char **argv) {
       }
     }
   });
+  suite.run("relaxed host structure cannot certify an unusable selected port", [&] {
+    // A station may be structurally legal without a bridge or with a port
+    // exempt from the ordinary part-level clearance rule. Neither exemption
+    // disables the dedicated F18(b)/(d) checks for the selected port.
+    auto data = active.data();
+    data["validation"]["requiredSystems"]["station"] =
+        Json::array({"reactor", "lifeSupport"});
+    data["validation"]["requiredAirlock"]["station"] = false;
+    data["validation"]["checks"]["docking"]["severity"] = "warning";
+    for (auto &part : data["parts"])
+      if (part.at("id") == "dockingPort")
+        part["clearApproach"] = false;
+    const auto loaded = load_rules(data.dump(), schema);
+    require(loaded.ok(), "Relaxed ordinary station rules must load");
+    const auto &configured = *loaded.value;
+
+    for (bool has_bridge : {false, true}) {
+      for (bool blocked : {false, true}) {
+        auto host = blocked ? fault('d').host : orthogonal_station();
+        if (!has_bridge)
+          host["decks"][0]["modules"].erase(
+              host["decks"][0]["modules"].begin());
+        // The selected port keeps ID 5 even when removing the bridge
+        // changes its array index.
+        const auto path = std::string("/host/blueprint/decks/0/modules/") +
+                          (has_bridge ? "4" : "3");
+        const auto standalone = validate(host.dump(), configured, schema);
+        require(standalone.at("pass") == true &&
+                    !has_issue(standalone, "unreachable_component") &&
+                    !has_issue(standalone, "blocked_approach"),
+                "Ordinary validation does not report either host fault");
+
+        for (bool aligned : {true, false}) {
+          auto ship = aligned_visitor();
+          // Distance from the selected 1x1 port at (6,11) is exactly one
+          // or two cells. The visitor itself has clear, reachable airlock.
+          ship["decks"][0]["modules"][3]["y"] = aligned ? 10 : 9;
+          require(validate(ship.dump(), configured, schema).at("pass") == true,
+                  "Both visitor placements are structurally valid");
+
+          // Keep structural checking enabled while independently switching
+          // the three dedicated docking checks.
+          for (unsigned mask = 0; mask < 8; ++mask) {
+            DockOptions options;
+            options.portReachability = (mask & 1U) != 0;
+            options.matchingAirlock = (mask & 2U) != 0;
+            options.approachClearance = (mask & 4U) != 0;
+            const auto report = dock_at_port(host, ship, configured, schema,
+                                             options);
+            const auto &result = report.at("data");
+            const auto &checks = result.at("checks");
+            const bool access_failure = options.portReachability && !has_bridge;
+            const bool matching_failure = options.matchingAirlock && !aligned;
+            const bool approach_failure = options.approachClearance && blocked;
+            const bool pass = !access_failure && !matching_failure &&
+                              !approach_failure;
+            require(report.at("status") == (pass ? "PASS" : "FAIL") &&
+                        report.at("pass") == pass &&
+                        result.at("pending") == false &&
+                        checks.at("a").at("status") == "PASS" &&
+                        checks.at("a").at("details").at("structuralIssues").empty() &&
+                        !has_issue(report, "pending_F21"),
+                    "Relaxed ordinary structure cannot waive definite docking failures");
+
+            const auto expect_check = [&](const char *key, bool enabled,
+                                          bool succeeds) {
+              const auto &check = checks.at(key);
+              require(check.at("enabled") == enabled &&
+                          check.at("status") ==
+                              (!enabled ? "DISABLED" : succeeds ? "PASS" : "FAIL"),
+                      std::string("Independent selected-port check ") + key);
+            };
+            expect_check("b", options.portReachability, has_bridge);
+            expect_check("c", options.matchingAirlock, aligned);
+            expect_check("d", options.approachClearance, !blocked);
+            require(checks.at("b").at("details").at("crewReachable") == has_bridge &&
+                        checks.at("c").at("details").at("alignedAirlockCount") ==
+                            (aligned ? 1 : 0) &&
+                        checks.at("d").at("details").at("approachClear") == !blocked &&
+                        checks.at("d").at("details").at("exteriorOutward") == true,
+                    "All measurements remain visible even when checks are disabled");
+
+            const auto &issues = report.at("issues");
+            for (const auto &[code, check, expected] :
+                 std::array<std::tuple<const char *, const char *, bool>, 2>{{
+                     {"dock_port_unreachable", "b", access_failure},
+                     {"dock_blocked_approach", "d", approach_failure}}}) {
+              const Json details = {{"check", check}, {"deck", 0}, {"moduleId", 5}};
+              require(std::count_if(issues.begin(), issues.end(),
+                                    [&](const Json &item) {
+                        return item.at("code") == code;
+                      }) == (expected ? 1 : 0),
+                      "Each enabled host fault has exactly one dedicated issue");
+              if (expected) {
+                const auto found = std::find_if(issues.begin(), issues.end(),
+                                               [&](const Json &item) {
+                  return item.at("code") == code;
+                });
+                require(found->at("path") == path &&
+                            found->at("severity") == "warning" &&
+                            found->at("details") == details,
+                        "Host docking findings preserve target ID, path and severity");
+              }
+            }
+            require(has_issue(report, "dock_no_matching_airlock",
+                              "/visitor/blueprint/decks") == matching_failure &&
+                        std::none_of(issues.begin(), issues.end(),
+                                     [](const Json &item) {
+                          return item.at("severity") == "error";
+                        }),
+                    "Warning-only failures stay blocking without becoming structural errors");
+          }
+        }
+      }
+    }
+  });
   suite.run("structural check covers host faults too", [&] {
     auto host = orthogonal_station();
     host["decks"][0]["floors"].erase("5,3");
