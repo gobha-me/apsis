@@ -708,6 +708,142 @@ int main() {
         certified_candidate_outcome(
             dock_at_port(carrier_port, craft, orthogonal, schema), false, 1);
       });
+  suite.run(
+      "carried craft warning cannot mask an aligned carrier warning", [&] {
+        // The carrier's own airlock and the carried hatch use local module IDs.
+        // Give them the same ID and clearance fault, but require ordinary
+        // part-level clearance only for the child hatch. The root finding must
+        // be supplemental, and must not be deduplicated against the child.
+        auto data = orthogonal.data();
+        Json relaxed_hatch;
+        for (const auto &part : data.at("parts"))
+          if (part.at("id") == "airlock")
+            relaxed_hatch = part;
+        require(relaxed_hatch.is_object(), "The stock hatch exists");
+        relaxed_hatch["id"] = "testRelaxedHatch";
+        relaxed_hatch["name"] = "Test relaxed hatch";
+        relaxed_hatch["clearApproach"] = false;
+        data["parts"].push_back(relaxed_hatch);
+        data["validation"]["requiredAirlock"]["ship"] = false;
+        data["validation"]["checks"]["blocked_approach"]["severity"] =
+            "warning";
+        const auto configured = changed_rules(data, schema);
+
+        const auto imported = import_definition(
+            read("fixtures/v3/apsis-kestrel-tender-definition-v3.json"),
+            orthogonal, schema);
+        require(imported.ok(), "The canonical carrier imports");
+        auto carrier = imported.value->definition.at("blueprint");
+        auto &root_deck = carrier["decks"][0];
+        auto &root_hatch = root_deck["modules"][7];
+        const auto id = root_hatch.at("id").get<std::uint64_t>();
+        root_hatch["type"] = "testRelaxedHatch";
+        // The root hatch at (9,8) faces left. Connect a spur to (7,8)
+        // without filling (8,8), preserving exterior status but blocking
+        // the full approach.
+        for (const auto *cell : {"8,9", "7,9", "7,8"})
+          root_deck["floors"][cell] = true;
+
+        auto &craft = carrier["decks"][1]["modules"][10]["craft"];
+        auto &child_hatch = craft["decks"][0]["modules"][5];
+        child_hatch["id"] = id;
+        craft["nextId"] = id + 1;
+        // Rotate the existing child hatch toward its own floor at (12,11).
+        // Its footprint and dimensions are unchanged.
+        child_hatch["r"] = 0;
+
+        const std::string root_path = "/blueprint/decks/0/modules/7";
+        const std::string child_path =
+            "/blueprint/decks/1/modules/10/craft/decks/0/modules/5";
+        const Json details = {{"deck", 0},
+                              {"moduleId", id},
+                              {"rule", "/validation/checks/blocked_approach"}};
+        const auto standalone = validate(carrier.dump(), configured, schema);
+        require(
+            standalone.at("pass") == true &&
+                !has_issue(standalone, "blocked_approach", root_path) &&
+                has_issue(standalone, "blocked_approach", child_path) &&
+                !has_issue(standalone, "carried_not_ready"),
+            "Only the ordinary child clearance warning appears in validation");
+
+        auto station = blank("station");
+        fill_rectangle(station, 5, 0, 10, 10);
+        add_module(station, "cockpit", 6, 1);
+        add_module(station, "microReactor", 8, 1);
+        add_module(station, "microLifeSupport", 10, 1);
+        add_module(station, "airlock", 5, 3, 1);
+        add_module(station, "dockingPort", 9, 9);
+        require(validate(station.dump(), configured, schema).at("pass") == true,
+                "The station has clear approaches and accessible systems");
+
+        const auto child =
+            std::find_if(standalone.at("issues").begin(),
+                         standalone.at("issues").end(), [&](const Json &issue) {
+                           return issue.at("code") == "blocked_approach" &&
+                                  issue.at("path") == child_path;
+                         });
+        require(
+            child != standalone.at("issues").end() &&
+                child->at("severity") == "warning" &&
+                child->at("details") == details,
+            "The ordinary child warning reports the child's local identity");
+        auto expected_child = *child;
+        expected_child["path"] = "/visitor" + child_path;
+
+        const auto require_warnings = [&](const Json &report,
+                                          bool root_expected) {
+          const auto &structural =
+              report.at("data").at("checks").at("a").at("details").at(
+                  "structuralIssues");
+          for (const auto *issues : {&report.at("issues"), &structural}) {
+            const auto clearance = [](const Json &item) {
+              return item.at("code") == "blocked_approach";
+            };
+            require(std::count_if(issues->begin(), issues->end(), clearance) ==
+                            (root_expected ? 2 : 1) &&
+                        std::count(issues->begin(), issues->end(),
+                                   expected_child) == 1,
+                    "The child warning is preserved unchanged and only once");
+            const auto root = std::find_if(
+                issues->begin(), issues->end(), [&](const Json &issue) {
+                  return clearance(issue) &&
+                         issue.at("path") == "/visitor" + root_path;
+                });
+            require((root != issues->end()) == root_expected,
+                    "Only enabled alignment with a qualifying carrier hatch "
+                    "supplements its own warning");
+            if (root_expected)
+              require(
+                  root->at("severity") == "warning" &&
+                      root->at("details") == details,
+                  "The root warning has the same local ID but a distinct path");
+          }
+        };
+
+        const auto aligned = dock_at_port(station, carrier, configured, schema);
+        certified_candidate_outcome(aligned, true, 1);
+        require_warnings(aligned, true);
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled =
+            dock_at_port(station, carrier, configured, schema, options);
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("checks").at("a").at("status") ==
+                        "PASS" &&
+                    disabled.at("data").at("checks").at("c").at("status") ==
+                        "DISABLED" &&
+                    disabled.at("data").at("checks").at("c").at("details") ==
+                        aligned.at("data").at("checks").at("c").at("details"),
+                "Disabling matching preserves measured geometry and ordinary "
+                "warnings");
+        require_warnings(disabled, false);
+
+        const auto distant =
+            dock_at_port(orthogonal_station(), carrier, configured, schema);
+        certified_candidate_outcome(distant, false, 1);
+        require_warnings(distant, false);
+      });
   suite.run("target kind, not stock part ID, selects port alignment", [&] {
     auto data = orthogonal.data();
     // Exchange the docking roles of the two stock catalogue IDs. Both
