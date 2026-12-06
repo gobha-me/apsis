@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string_view>
+#include <tuple>
 
 namespace {
 using namespace dock_test;
@@ -1148,6 +1149,149 @@ void clearance_alignment_transition(const RulesSnapshot &active,
     }
   }
 }
+// Combine the independent host faults with a visitor whose access fault is
+// specific to port alignment. Every combination of public switches must
+// preserve both the measurements and the appropriate scope of diagnostics.
+void simultaneous_port_faults(const RulesSnapshot &active,
+                              const SchemaSet &schema) {
+  auto data = active.data();
+  data["validation"]["requiredSystems"]["ship"] =
+      Json::array({"reactor", "lifeSupport", "engine"});
+  data["validation"]["requiredAirlock"]["ship"] = false;
+  data["validation"]["checks"]["docking"]["severity"] = "warning";
+  const auto loaded = load_rules(data.dump(), schema);
+  require(loaded.ok(),
+          "Rules for the uncrewed visitor and warning docking load");
+  const auto &configured = *loaded.value;
+
+  // The reachability ring and the approach spur from the independent F18
+  // fixtures affect the same host port without changing its centre.
+  auto station = fault('b').host;
+  fill_rectangle(station, 10, 12, 1, 3);
+  fill_rectangle(station, 6, 14, 4, 1);
+  constexpr std::string_view host_path = "/host/blueprint/decks/0/modules/4";
+  constexpr std::string_view visitor_path =
+      "/visitor/blueprint/decks/0/modules/2";
+  const auto host_validation = validate(station.dump(), configured, schema);
+  require(has_issue(host_validation, "unreachable_component",
+                    "/blueprint/decks/0/modules/4") &&
+              has_issue(host_validation, "blocked_approach",
+                        "/blueprint/decks/0/modules/4"),
+          "The selected port independently has both ordinary host faults");
+
+  auto ship = aligned_visitor();
+  auto &modules = ship["decks"][0]["modules"];
+  modules.erase(modules.begin()); // No command station; airlock keeps ID 4.
+  for (bool aligned : {false, true}) {
+    // Host (6,11), airlock (6,10) or (6,9). Both visitor positions have
+    // exterior, unobstructed approaches but no crew route.
+    modules[2]["y"] = aligned ? 10 : 9;
+    const auto standalone = validate(ship.dump(), configured, schema);
+    require(standalone.at("pass") == true &&
+                !has_issue(standalone, "unreachable_component") &&
+                !has_issue(standalone, "blocked_approach"),
+            "The access fault is supplemental only if the visitor aligns");
+
+    for (unsigned mask = 0; mask < 16; ++mask) {
+      DockOptions options;
+      options.structural = (mask & 1U) != 0;
+      options.portReachability = (mask & 2U) != 0;
+      options.matchingAirlock = (mask & 4U) != 0;
+      options.approachClearance = (mask & 8U) != 0;
+      const auto report =
+          dock_at_port(station, ship, configured, schema, options);
+      const auto &result = report.at("data");
+      const auto &checks = result.at("checks");
+      const auto &nested = checks.at("a").at("details").at("structuralIssues");
+      const bool supplement =
+          options.structural && options.matchingAirlock && aligned;
+      const bool mismatch = options.matchingAirlock && !aligned;
+      const bool structural_failure =
+          options.structural &&
+          (options.portReachability || options.approachClearance || supplement);
+      const bool pass = !structural_failure && !options.portReachability &&
+                        !options.approachClearance && !mismatch;
+      const auto context = " (enabled mask " + std::to_string(mask) +
+                           (aligned ? ", aligned)" : ", outside limit)");
+      require(report.at("pass") == pass &&
+                  report.at("status") == (pass ? "PASS" : "FAIL") &&
+                  result.at("pending") == false &&
+                  !has_issue(report, "pending_F21"),
+              "All enabled definite failures remain blocking" + context);
+
+      const auto expect_check = [&](const char *letter, bool enabled,
+                                    bool fails) {
+        const auto &check = checks.at(letter);
+        require(check.at("enabled") == enabled &&
+                    check.at("status") == (!enabled ? "DISABLED"
+                                           : fails  ? "FAIL"
+                                                    : "PASS"),
+                std::string("Independent status of check ") + letter + context);
+      };
+      expect_check("a", options.structural, structural_failure);
+      expect_check("b", options.portReachability, true);
+      expect_check("c", options.matchingAirlock, !aligned);
+      expect_check("d", options.approachClearance, true);
+      require(checks.at("b").at("details").at("crewReachable") == false &&
+                  checks.at("d").at("details").at("approachClear") == false &&
+                  checks.at("c").at("details") ==
+                      Json{{"airlockCount", 1},
+                           {"compatibleInterfaceCount", 1},
+                           {"exteriorOutwardCount", 1},
+                           {"sameDeckExteriorCount", 1},
+                           {"alignedAirlockCount", aligned ? 1 : 0},
+                           {"targetKind", "port"},
+                           {"sameDeck", true},
+                           {"referencePoint", "centres"},
+                           {"distanceMetric", "manhattan"},
+                           {"singleAxis", true},
+                           {"maximumDistanceCells", 1}},
+              "Switches do not alter any measured docking facts" + context);
+
+      const auto count_issue = [](const Json &issues, std::string_view code,
+                                  std::string_view path) {
+        return std::count_if(
+            issues.begin(), issues.end(), [&](const Json &item) {
+              return item.at("code") == code && item.at("path") == path;
+            });
+      };
+      const auto &issues = report.at("issues");
+      for (const auto &[code, dedicated, enabled] :
+           std::array<std::tuple<const char *, const char *, bool>, 2>{
+               {{"unreachable_component", "dock_port_unreachable",
+                 options.portReachability},
+                {"blocked_approach", "dock_blocked_approach",
+                 options.approachClearance}}}) {
+        require(count_issue(nested, code, host_path) == (enabled ? 1 : 0) &&
+                    count_issue(issues, code, host_path) ==
+                        (options.structural && enabled ? 1 : 0) &&
+                    count_issue(issues, dedicated, host_path) ==
+                        (enabled ? 1 : 0),
+                "Host checks suppress only their own selected-target findings" +
+                    context);
+      }
+      require(count_issue(issues, "dock_no_matching_airlock",
+                          "/visitor/blueprint/decks") == (mismatch ? 1 : 0) &&
+                  count_issue(nested, "unreachable_component", visitor_path) ==
+                      (supplement ? 1 : 0) &&
+                  count_issue(issues, "unreachable_component", visitor_path) ==
+                      (supplement ? 1 : 0),
+              "Alignment failure and supplemental visitor access have distinct "
+              "scope" +
+                  context);
+      if (supplement)
+        require_airlock_issue(report, "unreachable_component", "error", 2, 4);
+      for (const auto &item : issues)
+        if (item.at("code") == "dock_port_unreachable" ||
+            item.at("code") == "dock_blocked_approach" ||
+            item.at("code") == "dock_no_matching_airlock")
+          require(item.at("severity") == "warning",
+                  "Dedicated docking failures use the configured severity" +
+                      context);
+    }
+  }
+}
+
 void wide_module_identity(const RulesSnapshot &active,
                           const SchemaSet &schema) {
   // The two legal IDs share all low 32 bits. Their magnitude must not affect
@@ -1441,6 +1585,9 @@ int main(int argc, char **argv) {
             [&] { overlapping_supplemental_faults(active, schema); });
   suite.run("host and visitor clearance findings use separate blueprint paths",
             [&] { host_visitor_clearance_collision(active, schema); });
+  suite.run(
+      "all docking switches preserve independent simultaneous port faults",
+      [&] { simultaneous_port_faults(active, schema); });
   suite.run("port selection and diagnostics retain full-width module IDs",
             [&] { wide_module_identity(active, schema); });
   return suite.finish();
