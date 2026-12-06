@@ -609,5 +609,53 @@ int main() {
     outcome(run(station, place("ship", "airlock", base + 2, 2), wide, schema),
             false, 1, 1, 1, 1, 0);
   });
+  suite.run("sparse column distinguishes signed half-cell and distant offsets", [&] {
+    constexpr std::uint64_t base = 1ULL << 52;
+    auto data = active.data();
+    data["grid"] = {{"w", 1}, {"h", base + 8}};
+    for (auto &part : data["parts"])
+      part["w"] = 1;
+    const auto place = [](std::string_view build_type, std::string_view part,
+                          std::uint64_t y, unsigned height) {
+      auto blueprint = blank(build_type);
+      add_module(blueprint, part, 0, 0);
+      auto &deck = blueprint["decks"][0];
+      deck["modules"][0]["y"] = y;
+      for (unsigned row = 0; row < height; ++row)
+        deck["floors"]["0," + std::to_string(y + row)] = true;
+      return blueprint;
+    };
+    const auto high_port = place("station", "dockingPort", base + 1, 1);
+    const auto low_port = place("station", "dockingPort", 1, 1);
+    dimensions(data, 1, 1, 1, 1);
+    const auto single = changed_rules(data, schema);
+
+    // Equal footprints: the high port and airlock can share a column and
+    // differ by exactly one cell in either direction. At two cells they fail.
+    for (const auto y : {base, base + 2})
+      outcome(run(high_port, place("ship", "airlock", y, 1), single, schema), true);
+    for (const auto y : {base - 1, base + 3})
+      outcome(run(high_port, place("ship", "airlock", y, 1), single, schema),
+              false, 1, 1, 1, 1, 0);
+
+    // The low and high placements have identical low 32 bits. Neither an
+    // absolute-coordinate narrowing nor subtracting in a narrow type can
+    // turn their enormous separation into a coincident centre.
+    outcome(run(high_port, place("ship", "airlock", 1, 1), single, schema),
+            false, 1, 1, 1, 1, 0);
+    outcome(run(low_port, place("ship", "airlock", base + 1, 1), single, schema),
+            false, 1, 1, 1, 1, 0);
+
+    // The port centre is at base + 1.5. For a 1x2 visitor airlock,
+    // centres at base + 1 and base + 2 are within the bound, whereas
+    // centres at base and base + 3 are outside, despite binary64 rounding.
+    dimensions(data, 1, 1, 1, 2);
+    const auto tall = changed_rules(data, schema);
+    for (const auto y : {base, base + 1})
+      outcome(run(high_port, place("ship", "airlock", y, 2), tall, schema), true);
+    for (const auto y : {base - 1, base + 2})
+      outcome(run(high_port, place("ship", "airlock", y, 2), tall, schema),
+              false, 1, 1, 1, 1, 0);
+  });
   return suite.finish();
 }
