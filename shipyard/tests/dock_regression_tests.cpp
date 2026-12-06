@@ -189,6 +189,97 @@ int main() {
     }
   });
 
+  suite.run("saved equal interfaces must still be declared by active rules", [&] {
+    auto data = orthogonal_rules(active, schema).data();
+    data["validation"]["checks"]["docking"]["severity"] = "warning";
+    auto previous_data = data;
+    previous_data["docking"]["interfaces"].push_back("legacyHatch");
+    const auto previous = load_rules(previous_data.dump(), schema);
+    require(previous.ok(), "The earlier interface catalogue must load");
+
+    const auto station = orthogonal_station();
+    const auto ship = aligned_visitor();
+    auto old_station = station;
+    auto old_ship = ship;
+    old_station["decks"][0]["modules"][4]["interface"] = "legacyHatch";
+    old_ship["decks"][0]["modules"][3]["interface"] = "legacyHatch";
+    const auto saved_station =
+        import_definition(old_station.dump(), *previous.value, schema);
+    const auto saved_ship =
+        import_definition(old_ship.dump(), *previous.value, schema);
+    require(saved_station.ok() && saved_ship.ok(),
+            "Both saved definitions used a formerly declared interface");
+    const auto &host_wrapper = saved_station.value->definition;
+    const auto &ship_wrapper = saved_ship.value->definition;
+
+    // These centres are exactly one cell apart on the same deck. With the
+    // historical catalogue, their equal interface was genuinely compatible.
+    const auto historical =
+        dock_at_port(host_wrapper, ship_wrapper, *previous.value, schema);
+    require(historical.at("pass") == true &&
+                historical.at("data").at("checks").at("c").at("status") == "PASS" &&
+                historical.at("data").at("checks").at("c").at("details").at(
+                    "alignedAirlockCount") == 1,
+            "Historical wrappers must demonstrate a real resolved match");
+
+    DockOptions disabled;
+    disabled.structural = false;
+    disabled.portReachability = false;
+    disabled.matchingAirlock = false;
+    disabled.approachClearance = false;
+
+    for (bool explicit_policy : {true, false}) {
+      if (!explicit_policy)
+        data["docking"].erase("alignment");
+      const auto current = load_rules(data.dump(), schema);
+      require(current.ok(), "Both current v4 policy forms must load");
+      const auto &rules = *current.value;
+      const auto control = dock_at_port(station, ship, rules, schema);
+      require(control.at("pass") == true &&
+                  control.at("data").at("checks").at("c").at("status") == "PASS",
+              "An unchanged declared-interface alignment is still certified");
+
+      // An invalid interface is an import error, not a soft matching
+      // failure. Even two identical revoked names cannot certify alignment.
+      for (bool wrapped : {false, true}) {
+        for (unsigned mask : {1U, 2U, 3U}) {
+          const bool bad_host = (mask & 1U) != 0;
+          const bool bad_visitor = (mask & 2U) != 0;
+          const auto &host_input =
+              bad_host ? (wrapped ? host_wrapper : old_station) : station;
+          const auto &visitor_input =
+              bad_visitor ? (wrapped ? ship_wrapper : old_ship) : ship;
+          const std::string base = wrapped ? "/blueprint/decks/" : "/decks/";
+          const auto host_path = "/host" + base + "0/modules/4/interface";
+          const auto visitor_path = "/visitor" + base + "0/modules/3/interface";
+
+          for (const auto &options : {DockOptions{}, disabled}) {
+            const auto report =
+                dock_at_port(host_input, visitor_input, rules, schema, options);
+            rejected_early(report, "invalid_interface",
+                           bad_host ? host_path : visitor_path);
+            const auto &issues = report.at("issues");
+            const auto invalid = [](const Json &item) {
+              return item.at("code") == "invalid_interface";
+            };
+            require(std::count_if(issues.begin(), issues.end(), invalid) ==
+                        static_cast<int>(bad_host) + static_cast<int>(bad_visitor) &&
+                        has_issue(report, "invalid_interface", host_path) == bad_host &&
+                        has_issue(report, "invalid_interface", visitor_path) == bad_visitor &&
+                        std::all_of(issues.begin(), issues.end(), [&](const Json &item) {
+                          return !invalid(item) || item.at("severity") == "error";
+                        }) &&
+                        report.at("rulesSha256") == rules.sha256() &&
+                        !has_issue(report, "dock_no_matching_airlock") &&
+                        !has_issue(report, "pending_F21"),
+                    "Both inputs are checked against active interfaces before "
+                    "alignment, regardless of saved rules or F18 switches");
+          }
+        }
+      }
+    }
+  });
+
   suite.run("K12 exactly two visitor decks fit the hangar deck cap", [&] {
     auto ship = skiff.at("blueprint");
     const auto ladder_id = add_module(ship, "ladder", 13, 10);
