@@ -121,6 +121,62 @@ int main() {
                   false, 1, 1, 1, 1, 0);
     }
   });
+  suite.run("nearest stock airlocks fail only matching under default checks", [&] {
+    const auto station = dock_test::station();
+    require(validate(station.dump(), active, schema).at("pass") == true,
+            "The unmodified stock 2x2 port belongs to a valid station");
+    // At (6,10), the port centre is (7,11). Translate a complete valid
+    // visitor, not just its hatch, to each of the four closest stock centres.
+    auto expected = port_policy_details();
+    expected.update({{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
+                     {"exteriorOutwardCount", 1}, {"sameDeckExteriorCount", 1},
+                     {"alignedAirlockCount", 0}});
+    for (int dx : {0, 1}) {
+      for (int dy : {0, 1}) {
+        auto visitor = blank();
+        fill_rectangle(visitor, 6 + dx, 7 + dy, 10, 10);
+        add_module(visitor, "cockpit", 7 + dx, 8 + dy);
+        add_module(visitor, "microReactor", 9 + dx, 8 + dy);
+        add_module(visitor, "microLifeSupport", 11 + dx, 8 + dy);
+        add_module(visitor, "airlock", 6 + dx, 10 + dy, 1);
+        add_module(visitor, "microEngine", 13 + dx, 15 + dy);
+        require(validate(visitor.dump(), active, schema).at("pass") == true,
+                "Every nearest visitor has independently valid structure and clearance");
+
+        const auto report = dock_at_port(station, visitor, active, schema);
+        const auto &data = report.at("data");
+        const auto &checks = data.at("checks");
+        require(report.at("pass") == false && report.at("status") == "FAIL" &&
+                    data.at("pending") == false && !data.contains("hangar") &&
+                    checks.at("c").at("enabled") == true &&
+                    checks.at("c").at("status") == "FAIL" &&
+                    checks.at("c").at("details") == expected &&
+                    has_issue(report, "dock_no_matching_airlock",
+                              "/visitor/blueprint/decks") &&
+                    !has_issue(report, "pending_F21"),
+                "Half-cell displacement on both axes prevents stock port docking");
+        for (const auto *other : {"a", "b", "d"})
+          require(checks.at(other).at("enabled") == true &&
+                      checks.at(other).at("status") == "PASS",
+                  "Only alignment fails on the nearest stock placements");
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled = dock_at_port(station, visitor, active, schema, options);
+        const auto &disabled_checks = disabled.at("data").at("checks");
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("pending") == false &&
+                    disabled_checks.at("c").at("status") == "DISABLED" &&
+                    disabled_checks.at("c").at("details") == expected &&
+                    !has_issue(disabled, "dock_no_matching_airlock") &&
+                    !has_issue(disabled, "pending_F21"),
+                "Switching off matching alone permits each stock placement");
+        for (const auto *other : {"a", "b", "d"})
+          require(disabled_checks.at(other) == checks.at(other),
+                  "Disabling matching does not alter the other measured checks");
+      }
+    }
+  });
   suite.run("one cell is inclusive only along a shared row or column", [&] {
     auto data = active.data();
     dimensions(data, 2, 2, 2, 2);
@@ -502,6 +558,22 @@ int main() {
               "A present port policy must specify " + std::string(key));
     }
   });
+  suite.run("present port policy must be a closed object", [&] {
+    for (const auto &invalid : {Json(nullptr), Json::array(), Json("port")}) {
+      auto data = active.data();
+      data["docking"]["alignment"] = invalid;
+      const auto loaded = load_rules(data.dump(), schema);
+      require(!loaded.ok() &&
+                  issue(loaded.issues, "schema_error", "/docking/alignment"),
+              "A malformed alignment policy must not be treated as omitted");
+    }
+    auto data = active.data();
+    data["docking"]["alignment"]["allowDiagonal"] = false;
+    const auto loaded = load_rules(data.dump(), schema);
+    require(!loaded.ok() &&
+                issue(loaded.issues, "schema_error", "/docking/alignment/allowDiagonal"),
+            "A present alignment policy must contain exactly the approved fields");
+  });
   suite.run("nonsquare cardinal footprints use active directions not rotation index", [&] {
     auto data = active.data();
     dimensions(data, 2, 4, 2, 3);
@@ -521,6 +593,47 @@ int main() {
           outcome(run(host(target), ship(10, 10, air), configured, schema),
                   fits, 1, 1, 1, 1, fits ? 1 : 0);
         }
+    }
+  });
+  suite.run("offset origins align by rotated centres, not footprint edges", [&] {
+    auto data = active.data();
+    dimensions(data, 6, 8, 2, 4);
+    const auto configured = changed_rules(data, schema);
+
+    auto station = blank("station");
+    add_module(station, "dockingPort", 8, 8, 1);
+    fill_rectangle(station, 8, 8, 8, 6);
+    // The rotated port centre is (12,11). The rotated airlock is 4x2,
+    // so its coincident origin is (10,10), two cells away on both axes.
+    // Include an unrotated 2x4 airlock too, with coincident origin (11,9).
+    struct Placement {
+      int x;
+      int y;
+      int rotation;
+      int width;
+      int height;
+      bool fits;
+    };
+    constexpr std::array<Placement, 12> placements{{
+        {10, 10, 1, 4, 2, true},  // coincident centres, unequal origins
+        {9, 10, 1, 4, 2, true},   // one cell left
+        {11, 10, 1, 4, 2, true},  // one cell right
+        {10, 9, 1, 4, 2, true},   // one cell up
+        {10, 11, 1, 4, 2, true},  // one cell down
+        {8, 10, 1, 4, 2, false},  // two cells left
+        {10, 12, 1, 4, 2, false}, // two cells down
+        {11, 9, 1, 4, 2, false},  // diagonal
+        {8, 8, 1, 4, 2, false},   // same origin, different centres
+        {11, 9, 0, 2, 4, true},   // coincident after different rotations
+        {11, 10, 0, 2, 4, true},  // one cell down
+        {12, 10, 0, 2, 4, false}  // diagonal
+    }};
+    for (const auto &[x, y, rotation, width, height, fits] : placements) {
+      auto visitor = blank();
+      add_module(visitor, "airlock", x, y, rotation);
+      fill_rectangle(visitor, x, y, width, height);
+      outcome(run(station, visitor, configured, schema),
+              fits, 1, 1, 1, 1, fits ? 1 : 0);
     }
   });
   suite.run("a floor at either end of a rotated outward face excludes the airlock", [&] {
