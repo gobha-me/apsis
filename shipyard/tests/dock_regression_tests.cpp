@@ -164,6 +164,97 @@ int main() {
             "warning-only failed check must not produce a docking PASS");
   });
 
+  suite.run("aligned docking preserves ordinary port and hatch overlap faults", [&] {
+    // Both designs have the usual reachable, clear exterior docking geometry.
+    // Put seats under the selected port and matching airlock, respectively.
+    // Order seats first so that the ordinary overlap issue is attributed to
+    // the docking module itself, not an unrelated module's path.
+    auto host = orthogonal_station();
+    auto visitor = aligned_visitor();
+    const auto host_seat = add_module(host, "shuttleSeats", 6, 11);
+    const auto visitor_seat = add_module(visitor, "shuttleSeats", 6, 10);
+    auto &host_modules = host["decks"][0]["modules"];
+    auto &visitor_modules = visitor["decks"][0]["modules"];
+    std::swap(host_modules[4], host_modules[5]);
+    std::swap(visitor_modules[3], visitor_modules[5]);
+
+    auto rule_data = orthogonal_rules(active, schema).data();
+    const auto overlaps = [](const Json &issues) {
+      Json result = Json::array();
+      for (const auto &issue : issues)
+        if (issue.at("code") == "module_overlap")
+          result.push_back(issue);
+      return result;
+    };
+    for (const std::string severity : {"error", "warning"}) {
+      rule_data["validation"]["checks"]["invalid_blueprint"]["severity"] =
+          severity;
+      const auto loaded = load_rules(rule_data.dump(), schema);
+      require(loaded.ok(), "Both ordinary structural severities load");
+      const auto &rules = *loaded.value;
+
+      const auto host_issues = overlaps(validate(host.dump(), rules, schema)
+                                            .at("issues"));
+      const auto visitor_issues = overlaps(validate(visitor.dump(), rules, schema)
+                                               .at("issues"));
+      require(host_issues.size() == 1 && visitor_issues.size() == 1,
+              "Each standalone blueprint has one ordinary overlap");
+      const auto expected_issue = [&](const Json &ordinary, std::string prefix,
+                                      std::uint64_t id, std::uint64_t seat) {
+        require(ordinary.at("path") == "/blueprint/decks/0/modules/5" &&
+                    ordinary.at("severity") == severity &&
+                    ordinary.at("details") ==
+                        Json{{"deck", 0}, {"moduleId", id},
+                             {"otherModuleId", seat},
+                             {"rule", "/validation/checks/invalid_blueprint"}},
+                "Ordinary overlap retains both IDs and its structural rule");
+        auto result = ordinary;
+        result["path"] = prefix + ordinary.at("path").get<std::string>();
+        return result;
+      };
+      const auto expected = Json::array({
+          expected_issue(host_issues[0], "/host", 5, host_seat),
+          expected_issue(visitor_issues[0], "/visitor", 4, visitor_seat)});
+
+      for (bool structural : {false, true}) {
+        for (bool matching : {false, true}) {
+          for (bool target_checks : {false, true}) {
+            DockOptions options;
+            options.structural = structural;
+            options.matchingAirlock = matching;
+            options.portReachability = target_checks;
+            options.approachClearance = target_checks;
+            const auto report = dock_at_port(host, visitor, rules, schema, options);
+            const auto &data = report.at("data");
+            const auto &checks = data.at("checks");
+            const bool blocked = structural && severity == "error";
+            require(report.at("pass") == !blocked &&
+                        report.at("status") == (blocked ? "FAIL" : "PASS") &&
+                        data.at("pending") == false &&
+                        checks.at("a").at("status") ==
+                            (!structural ? "DISABLED" : blocked ? "FAIL" : "PASS") &&
+                        checks.at("c").at("status") ==
+                            (matching ? "PASS" : "DISABLED") &&
+                        checks.at("c").at("details").at("alignedAirlockCount") == 1 &&
+                        !has_issue(report, "dock_no_matching_airlock") &&
+                        !has_issue(report, "pending_F21"),
+                    "Overlap legality is independent of resolved alignment");
+            for (const auto *check : {"b", "d"})
+              require(checks.at(check).at("status") ==
+                          (target_checks ? "PASS" : "DISABLED"),
+                      "Overlap does not obstruct the target approach or access");
+            require(overlaps(checks.at("a").at("details").at("structuralIssues")) ==
+                        expected &&
+                        overlaps(report.at("issues")) ==
+                            (structural ? expected : Json::array()),
+                    "Matching and target switches preserve both ordinary findings; "
+                    "only disabling structural omits them from the public issues");
+          }
+        }
+      }
+    }
+  });
+
   suite.run("S2 unrotated Skiff fit is definite without pending_F19", [&] {
     const auto report =
         dock(anchorage.dump(), 1, 15, skiff.dump(), active, schema);
