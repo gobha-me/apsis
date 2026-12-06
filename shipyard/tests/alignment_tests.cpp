@@ -1300,5 +1300,74 @@ int main() {
       outcome(run(high_port, place("ship", "airlock", y, 2), tall, schema),
               false, 1, 1, 1, 1, 0);
   });
+  suite.run(
+      "large catalogue footprints retain exact centres on a sparse grid", [&] {
+        constexpr std::uint64_t base = 1ULL << 52;
+        constexpr std::uint64_t grid_width = 2 * base - 1;
+        auto data = active.data();
+        data["grid"] = {{"w", grid_width}, {"h", 1}};
+        for (auto &part : data["parts"]) {
+          part["h"] = 1;
+          if (part.at("id") == "dockingPort")
+            part["w"] = 1;
+        }
+
+        // The host centre is base + 0.5. Unlike a nearby small airlock,
+        // the long visitor footprint reaches this centre from a tiny origin.
+        // Its missing hull support is deliberately left for structural check
+        // (a).
+        auto station = blank("station");
+        add_module(station, "dockingPort", 0, 0);
+        station["decks"][0]["modules"][0]["x"] = base;
+        station["decks"][0]["floors"][std::to_string(base) + ",0"] = true;
+
+        for (bool odd_width : {true, false}) {
+          // Odd width 2*base-9 centres exactly at base+0.5 for x=5.
+          // Even width 2*base-8 centres at base or base+1 for x=4 or 5.
+          for (auto &part : data["parts"])
+            if (part.at("id") == "airlock")
+              part["w"] = grid_width - (odd_width ? 8 : 7);
+          const auto configured = changed_rules(data, schema);
+
+          for (int x : {3, 4, 5, 6, 7}) {
+            const bool fits = x >= 4 && x <= (odd_width ? 6 : 5);
+            const auto visitor = ship(x, 0);
+            const auto report = run(station, visitor, configured, schema);
+            outcome(report, fits, 1, 1, 1, 1, fits ? 1 : 0);
+
+            // Measuring the complete catalogue footprint must not imply that
+            // the unsupported hull is now structurally sound.
+            const auto &checks = report.at("data").at("checks");
+            const auto &structural =
+                checks.at("a").at("details").at("structuralIssues");
+            constexpr std::string_view path =
+                "/visitor/blueprint/decks/0/modules/0";
+            const auto missing_floor = [&](const Json &item) {
+              return item.at("code") == "missing_floor" &&
+                     item.at("path") == path && item.at("severity") == "error";
+            };
+            require(std::any_of(structural.begin(), structural.end(),
+                                missing_floor) &&
+                        !has_issue(report, "missing_floor", path),
+                    "Sparse hull support is measured but not enforced with (a) "
+                    "disabled");
+
+            auto options = isolated();
+            options.structural = true;
+            const auto enforced = dock(station.dump(), 0, 1, visitor.dump(),
+                                       configured, schema, options);
+            require(enforced.at("pass") == false &&
+                        enforced.at("data").at("pending") == false &&
+                        enforced.at("data").at("checks").at("a").at("status") ==
+                            "FAIL" &&
+                        enforced.at("data").at("checks").at("c") ==
+                            checks.at("c") &&
+                        std::any_of(enforced.at("issues").begin(),
+                                    enforced.at("issues").end(), missing_floor),
+                    "Enforcing structural support blocks docking without "
+                    "changing alignment");
+          }
+        }
+      });
   return suite.finish();
 }
