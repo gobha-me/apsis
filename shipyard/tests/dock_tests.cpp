@@ -1799,6 +1799,97 @@ int main(int argc, char **argv) {
             [&] { rectangular_port_clearance(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
+  suite.run("ordinary and supplemental clearance coexist by hatch path", [&] {
+    auto data = active.data();
+    Json relaxed_hatch;
+    for (const auto &part : data.at("parts"))
+      if (part.at("id") == "airlock")
+        relaxed_hatch = part;
+    require(relaxed_hatch.is_object(), "The stock hatch exists");
+    relaxed_hatch["id"] = "testOptionalClearanceHatch";
+    relaxed_hatch["name"] = "Optional clearance hatch";
+    relaxed_hatch["clearApproach"] = false;
+    data["parts"].push_back(relaxed_hatch);
+
+    // Both blocked hatches face left. The second, unlike the first, is
+    // exempt from ordinary part-level clearance. Extend the connected spur
+    // one row to obstruct both while leaving their exterior faces open.
+    auto ship = blocked_port_visitor();
+    fill_rectangle(ship, 0, 6, 1, 1);
+    const auto relaxed_id =
+        add_module(ship, "testOptionalClearanceHatch", 2, 6, 1);
+    const auto spare_id = add_module(ship, "airlock", 2, 8, 1);
+    ship = aligned_visitor(std::move(ship));
+    const auto station = orthogonal_station();
+
+    for (const auto *severity : {"error", "warning"}) {
+      const bool error = std::string_view(severity) == "error";
+      data["validation"]["checks"]["blocked_approach"]["severity"] = severity;
+      const auto configured = load_rules(data.dump(), schema);
+      require(configured.ok(), "Mixed part clearance rules must load");
+      const auto &rules = *configured.value;
+      // The two blocked hatches at y=10 and y=11 align. The clear spare at
+      // y=13 is outside the bound; moving it to y=12 makes it eligible.
+      for (bool clear_aligned : {false, true}) {
+        auto visitor = ship;
+        auto &spare = visitor["decks"][0]["modules"].back();
+        require(spare.at("id") == spare_id, "The spare keeps its module ID");
+        spare["y"] = clear_aligned ? 12 : 13;
+
+        const auto ordinary = validate(visitor.dump(), rules, schema);
+        const auto clearance = [](const Json &item) {
+          return item.at("code") == "blocked_approach";
+        };
+        const auto &ordinary_issues = ordinary.at("issues");
+        const auto found = std::find_if(ordinary_issues.begin(),
+                                        ordinary_issues.end(), clearance);
+        require(ordinary.at("pass") == !error &&
+                    std::count_if(ordinary_issues.begin(),
+                                  ordinary_issues.end(), clearance) == 1 &&
+                    found->at("path") == "/blueprint/decks/0/modules/3" &&
+                    !has_issue(ordinary, "missing_airlock"),
+                "Only the stock blocked hatch appears in ordinary validation");
+        auto expected_ordinary = *found;
+        expected_ordinary["path"] = "/visitor/blueprint/decks/0/modules/3";
+
+        for (bool matching : {false, true}) {
+          DockOptions options;
+          options.matchingAirlock = matching;
+          const auto report =
+              dock_at_port(station, visitor, rules, schema, options);
+          const auto &result = report.at("data");
+          const auto &checks = result.at("checks");
+          require(
+              report.at("pass") == !error && result.at("pending") == false &&
+                  checks.at("a").at("status") == (error ? "FAIL" : "PASS") &&
+                  checks.at("b").at("status") == "PASS" &&
+                  checks.at("c").at("status") ==
+                      (matching ? "PASS" : "DISABLED") &&
+                  checks.at("c").at("details").at("alignedAirlockCount") ==
+                      (clear_aligned ? 3 : 2) &&
+                  checks.at("d").at("status") == "PASS" &&
+                  !has_issue(report, "dock_no_matching_airlock") &&
+                  !has_issue(report, "pending_F21"),
+              "The ordinary finding keeps its severity independently of "
+              "alignment");
+          const bool supplement = matching && (!error || !clear_aligned);
+          const auto &nested =
+              checks.at("a").at("details").at("structuralIssues");
+          for (const auto *issues : {&report.at("issues"), &nested}) {
+            require(std::count(issues->begin(), issues->end(),
+                               expected_ordinary) == 1 &&
+                        std::count_if(issues->begin(), issues->end(),
+                                      clearance) == (supplement ? 2 : 1),
+                    "An ordinary issue neither masks nor duplicates a "
+                    "supplemental issue on a different hatch");
+          }
+          if (supplement)
+            require_airlock_issue(report, "blocked_approach", severity, 5,
+                                  relaxed_id);
+        }
+      }
+    }
+  });
   suite.run("aligned spare preserves an ordinarily blocked airlock error",
             [&] { ordinary_spare_airlock_fault(true, active, schema); });
   suite.run("aligned spare preserves an ordinarily unreachable airlock error",
