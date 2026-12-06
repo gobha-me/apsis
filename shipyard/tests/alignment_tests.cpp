@@ -965,6 +965,79 @@ int main() {
       }
     }
   });
+  suite.run("direct v3 docking inputs use the active port centre policy", [&] {
+    const auto historical_host = Json::parse(
+        read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json"));
+    const auto historical_ship = Json::parse(
+        read("fixtures/v3/apsis-skiff-definition-v3.json"));
+    auto visitor_blueprint = historical_ship.at("blueprint");
+    // A v3 bare blueprint can omit buildType; migration must still identify
+    // it as a ship and preserve the Skiff's exterior hatch at (12,10).
+    visitor_blueprint.erase("buildType");
+    const auto migrated_ship =
+        import_definition(historical_ship.dump(), orthogonal, schema);
+    require(migrated_ship.ok(), "The original v3 Skiff migrates under active rules");
+
+    // The historical station's catalogue has a 2x2 dockingPort; our active
+    // rules use a 1x1 port. Keep the historical wrapper's original rules and
+    // caches but give it known-good station geometry on the Skiff's deck.
+    // Using the embedded catalogue would reject even the positive controls
+    // because both centre coordinates would have different parity.
+    struct Placement {
+      int x;
+      int y;
+      bool fits;
+    };
+    constexpr std::array<Placement, 4> placements{{
+        {12, 10, true}, {12, 11, true}, {12, 12, false}, {13, 11, false}}};
+    for (const auto &[x, y, fits] : placements) {
+      auto station = blank("station");
+      fill_rectangle(station, x - 4, y - 9, 10, 10);
+      add_module(station, "cockpit", x - 3, y - 8);
+      add_module(station, "microReactor", x - 1, y - 8);
+      add_module(station, "microLifeSupport", x + 1, y - 8);
+      add_module(station, "airlock", x - 4, y - 6, 1);
+      add_module(station, "dockingPort", x, y);
+      station["schema"] = "apsis-shipyard-v3";
+      auto wrapped_host = historical_host;
+      wrapped_host["blueprint"] = station;
+      const auto migrated_host =
+          import_definition(wrapped_host.dump(), orthogonal, schema);
+      require(migrated_host.ok(), "The historical wrapper migrates under active rules");
+      const auto baseline = dock_at_port(migrated_host.value->definition,
+                                         migrated_ship.value->definition,
+                                         orthogonal, schema);
+      certified_candidate_outcome(baseline, fits, 1);
+
+      // Exercise each raw v3 input form on both sides; the migrated v4
+      // control and every direct import must agree on the complete checks.
+      for (const auto *host_input : {&station, &wrapped_host}) {
+        for (const auto *ship_input :
+             std::array<const Json *, 2>{&visitor_blueprint, &historical_ship}) {
+          const auto report =
+              dock_at_port(*host_input, *ship_input, orthogonal, schema);
+          certified_candidate_outcome(report, fits, 1);
+          require(report.at("data") == baseline.at("data") &&
+                      report.at("rulesSha256") == orthogonal.sha256(),
+                  "Direct v3 exports use active geometry, not historical caches or rules");
+
+          DockOptions options;
+          options.matchingAirlock = false;
+          const auto disabled = dock_at_port(*host_input, *ship_input,
+                                             orthogonal, schema, options);
+          auto expected = baseline.at("data");
+          expected["checks"]["c"]["enabled"] = false;
+          expected["checks"]["c"]["status"] = "DISABLED";
+          require(disabled.at("pass") == true &&
+                      disabled.at("status") == "PASS" &&
+                      disabled.at("data") == expected &&
+                      !has_issue(disabled, "dock_no_matching_airlock") &&
+                      !has_issue(disabled, "pending_F21"),
+                  "Migration must preserve independent matching switch behavior");
+        }
+      }
+    }
+  });
   suite.run("disabled c suppresses only its own decision and finding", [&] {
     auto options = isolated();
     options.matchingAirlock = false;
