@@ -914,6 +914,73 @@ int main() {
       }
     }
   });
+  suite.run("each candidate uses its own rotated catalogue footprint", [&] {
+    auto data = orthogonal.data();
+    dimensions(data, 1, 2, 1, 1);
+    Json custom;
+    for (const auto &part : data.at("parts"))
+      if (part.at("id") == "airlock")
+        custom = part;
+    require(custom.is_object(), "The catalogue contains the stock hatch");
+    custom["id"] = "testVariableHatch";
+    custom["name"] = "Variable footprint hatch";
+    data["parts"].push_back(custom);
+
+    auto station = orthogonal_station();
+    station["decks"][0]["modules"].back()["y"] = 10;
+    // The selected 1x2 port is centred at (6.5,11). The standard hatch
+    // at (6,10) is 0.5 cells away on the shared column. The custom hatch
+    // starts at (6,11), also faces left, and never overlaps the standard
+    // hatch or the other systems in the complete visitor.
+    for (bool tall : {false, true}) {
+      auto configured_data = data;
+      // Left-facing rotation swaps these unrotated dimensions:
+      // 2x1 -> 1x2, centre (6.5,12): axial, exactly one cell.
+      // 1x2 -> 2x1, centre (7,11.5): diagonal, not eligible.
+      configured_data["parts"].back()["w"] = tall ? 2 : 1;
+      configured_data["parts"].back()["h"] = tall ? 1 : 2;
+      const auto configured = changed_rules(configured_data, schema);
+      require(validate(station.dump(), configured, schema).at("pass") == true,
+              "The rectangular port belongs to a valid station");
+
+      for (bool stock_near : {false, true}) {
+        auto visitor = aligned_visitor();
+        visitor["decks"][0]["modules"][3]["y"] = stock_near ? 10 : 8;
+        add_module(visitor, "testVariableHatch", 6, 11, 1);
+        const int aligned = (stock_near ? 1 : 0) + (tall ? 1 : 0);
+        const bool fits = aligned != 0;
+        auto details = port_policy_details();
+        details.update({{"airlockCount", 2}, {"compatibleInterfaceCount", 2},
+                        {"exteriorOutwardCount", 2}, {"sameDeckExteriorCount", 2},
+                        {"alignedAirlockCount", aligned}});
+
+        for (bool reversed : {false, true}) {
+          if (reversed) {
+            auto &modules = visitor["decks"][0]["modules"];
+            std::reverse(modules.begin(), modules.end());
+          }
+          require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                  "Both differently sized exterior hatches are independently valid");
+          const auto report = dock_at_port(station, visitor, configured, schema);
+          const auto &result = report.at("data");
+          const auto &checks = result.at("checks");
+          require(report.at("pass") == fits &&
+                      report.at("status") == (fits ? "PASS" : "FAIL") &&
+                      result.at("pending") == false &&
+                      checks.at("c").at("enabled") == true &&
+                      checks.at("c").at("status") == (fits ? "PASS" : "FAIL") &&
+                      checks.at("c").at("details") == details &&
+                      has_issue(report, "dock_no_matching_airlock") == !fits &&
+                      !has_issue(report, "pending_F21"),
+                  "The exact candidate count uses each hatch's own rotated centre");
+          for (const auto *other : {"a", "b", "d"})
+            require(checks.at(other).at("enabled") == true &&
+                        checks.at(other).at("status") == "PASS",
+                    "Only the alignment result changes with candidate dimensions");
+        }
+      }
+    }
+  });
   suite.run("mixed candidates cannot combine their qualifying properties", [&] {
     const auto station = host();
     auto visitor = blank();
