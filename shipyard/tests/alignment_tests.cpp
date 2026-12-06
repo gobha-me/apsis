@@ -475,6 +475,110 @@ int main() {
                 !has_issue(out_of_range, "blocked_approach"),
             "An empty aligned set does not synthesize an ordinary structural error");
   });
+  suite.run("port alignment and clearance use only the candidate's deck", [&] {
+    auto station = orthogonal_station();
+    auto visitor = aligned_visitor();
+    const auto add_upper_deck = [](Json &design, bool is_station) {
+      // The lower hull already supports this paired ladder and contains
+      // floor cells in the upper docking component's outward projection.
+      add_module(design, "ladder", 10, 8);
+      auto upper = blank();
+      upper["nextId"] = design.at("nextId");
+      if (is_station)
+        fill_rectangle(upper, 8, 7, 3, 3);
+      else
+        fill_rectangle(upper, 8, 8, 3, 3);
+      add_module(upper, "ladder", 10, 8);
+      const auto id = is_station ? add_module(upper, "dockingPort", 8, 9)
+                                 : add_module(upper, "airlock", 8, 10, 1);
+      design["nextId"] = upper.at("nextId");
+      design["decks"].push_back(std::move(upper["decks"][0]));
+      return id;
+    };
+    // Even solid components below the upper port and hatch must not act
+    // as obstacles on the upper deck.
+    add_module(station, "shuttleSeats", 8, 10);
+    add_module(visitor, "shuttleSeats", 7, 10);
+    const auto port_id = add_upper_deck(station, true);
+    const auto hatch_id = add_upper_deck(visitor, false);
+
+    require(validate(station.dump(), orthogonal, schema).at("pass") == true &&
+                validate(visitor.dump(), orthogonal, schema).at("pass") == true,
+            "Overlapping deck projections do not obstruct either upper part");
+    auto data = orthogonal.data();
+    for (auto &part : data.at("parts"))
+      if (part.at("id") == "airlock")
+        part["clearApproach"] = false;
+    const auto relaxed = changed_rules(data, schema);
+
+    // (8.5,9.5) and (8.5,10.5) are axially one cell apart. The lower
+    // deck has hull and seats in their outward projections; the upper
+    // deck has no such obstruction. Later, add the very same projected
+    // floor cells to the upper deck to distinguish the two cases.
+    const auto check = [&](const Json &ship, const RulesSnapshot &rules,
+                           bool exterior, bool clear) {
+      require(validate(ship.dump(), rules, schema).at("pass") == true,
+              "The lower usable hatch preserves ordinary visitor validity");
+      const auto report =
+          dock(station.dump(), 1, port_id, ship.dump(), rules, schema);
+      const auto &result = report.at("data");
+      const auto &checks = result.at("checks");
+      auto expected = port_policy_details();
+      expected.update({{"airlockCount", 2},
+                       {"compatibleInterfaceCount", 2},
+                       {"exteriorOutwardCount", exterior ? 2 : 1},
+                       {"sameDeckExteriorCount", exterior ? 1 : 0},
+                       {"alignedAirlockCount", exterior ? 1 : 0}});
+      const bool pass = exterior && clear;
+      const bool supplemental = exterior && !clear;
+      require(report.at("pass") == pass &&
+                  report.at("status") == (pass ? "PASS" : "FAIL") &&
+                  result.at("pending") == false &&
+                  result.at("target").at("deck") == 1 &&
+                  result.at("target").at("moduleId") == port_id &&
+                  checks.at("c").at("status") == (exterior ? "PASS" : "FAIL") &&
+                  checks.at("c").at("details") == expected &&
+                  checks.at("a").at("status") ==
+                      (supplemental ? "FAIL" : "PASS") &&
+                  checks.at("b").at("status") == "PASS" &&
+                  checks.at("d").at("status") == "PASS" &&
+                  checks.at("d").at("details").at("exteriorOutward") == true &&
+                  has_issue(report, "dock_no_matching_airlock") == !exterior &&
+                  !has_issue(report, "pending_F21"),
+              "Only same-deck obstruction changes the definite port decision");
+      const auto &nested = checks.at("a").at("details").at("structuralIssues");
+      for (const auto *issues : {&report.at("issues"), &nested}) {
+        const auto blocked = [](const Json &issue) {
+          return issue.at("code") == "blocked_approach";
+        };
+        require(std::count_if(issues->begin(), issues->end(), blocked) ==
+                    (supplemental ? 1 : 0),
+                "Only an aligned, obstructed upper hatch gets a supplement");
+        if (supplemental) {
+          const auto found =
+              std::find_if(issues->begin(), issues->end(), blocked);
+          const Json details = {
+              {"deck", 1},
+              {"moduleId", hatch_id},
+              {"rule", "/validation/checks/blocked_approach"}};
+          require(found->at("path") == "/visitor/blueprint/decks/1/modules/1" &&
+                      found->at("severity") == "error" &&
+                      found->at("details") == details,
+                  "The supplement identifies only the selected-deck hatch");
+        }
+      }
+      require(dock_at_port(station, ship, rules, schema).at("pass") == true,
+              "The lower port still certifies through its own clear hatch");
+    };
+    check(visitor, orthogonal, true, true);
+    check(visitor, relaxed, true, true);
+    auto &upper_floors = visitor["decks"][1]["floors"];
+    for (const auto *cell : {"7,9", "6,9", "6,10"})
+      upper_floors[cell] = true;
+    check(visitor, relaxed, true, false); // Farther blockage, exterior intact.
+    upper_floors["7,10"] = true;
+    check(visitor, relaxed, false, false); // Immediately outward face blocked.
+  });
   suite.run("ports use the last allowed deck without a hangar deck cap", [&] {
     const auto max_decks =
         orthogonal.data().at("limits").at("maxDecks").get<std::size_t>();
