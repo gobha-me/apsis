@@ -566,6 +566,102 @@ int main() {
     check_port(station, top, upper_port, visitor, true, 3, 1);
     check_port(orthogonal_station(), 0, 5, visitor, true, 3, 1);
   });
+  suite.run("identical port centres retain deck and interface identity", [&] {
+    auto station = orthogonal_station();
+    auto visitor = aligned_visitor();
+    // Both ports have centre (6.5,11.5), both hatches centre (6.5,10.5).
+    // Crew routes are connected through paired ladders, so only the selected
+    // target's deck and interface can distinguish the two legal matches.
+    const auto upper_deck = [](Json &design, std::string_view part,
+                               int y, int rotation) {
+      add_module(design, "ladder", 8, 10);
+      auto upper = blank();
+      upper["nextId"] = design.at("nextId");
+      fill_rectangle(upper, 6, 10, 3, 2);
+      add_module(upper, "ladder", 8, 10);
+      const auto id = add_module(upper, part, 6, y, rotation, "cargo");
+      design["nextId"] = upper.at("nextId");
+      design["decks"].push_back(std::move(upper["decks"][0]));
+      return id;
+    };
+    const auto upper_port = upper_deck(station, "dockingPort", 11, 0);
+    upper_deck(visitor, "airlock", 10, 1);
+    require(validate(station.dump(), orthogonal, schema).at("pass") == true,
+            "Both coincident station ports are clear and reachable");
+
+    const auto check_target = [&](std::size_t deck, std::uint64_t port,
+                                  std::string_view interface, bool fits) {
+      const auto report = dock(station.dump(), deck, port, visitor.dump(),
+                               orthogonal, schema);
+      const auto &data = report.at("data");
+      const auto &checks = data.at("checks");
+      const Json expected_target = {{"deck", deck}, {"moduleId", port},
+                                    {"kind", "port"}, {"interface", interface}};
+      auto details = port_policy_details();
+      details.update({{"airlockCount", 2}, {"compatibleInterfaceCount", 1},
+                      {"exteriorOutwardCount", 1},
+                      {"sameDeckExteriorCount", fits ? 1 : 0},
+                      {"alignedAirlockCount", fits ? 1 : 0}});
+      require(data.at("target") == expected_target &&
+                  checks.at("c").at("status") == (fits ? "PASS" : "FAIL") &&
+                  checks.at("c").at("enabled") == true &&
+                  checks.at("c").at("details") == details &&
+                  data.at("pending") == false && report.at("pass") == fits &&
+                  report.at("status") == (fits ? "PASS" : "FAIL") &&
+                  !has_issue(report, "pending_F21"),
+              "Only the selected port's interface and array deck may qualify");
+      for (const auto *other : {"a", "b", "d"})
+        require(checks.at(other).at("status") == "PASS",
+                "The connected two-deck fixtures have no other docking fault");
+      const auto &issues = report.at("issues");
+      const auto matching = [&](const Json &item) {
+        return item.at("code") == "dock_no_matching_airlock";
+      };
+      require(std::count_if(issues.begin(), issues.end(), matching) ==
+                  (fits ? 0 : 1),
+              "Each definite mismatch contributes exactly one matching error");
+      if (!fits) {
+        const auto found = std::find_if(issues.begin(), issues.end(), matching);
+        auto expected = port_policy_details();
+        expected.update({{"check", "c"}, {"interface", interface}});
+        require(found->at("details") == expected &&
+                    found->at("severity") == "error" &&
+                    found->at("path") == "/visitor/blueprint/decks",
+                "The mismatch names the selected target's own interface");
+      }
+    };
+
+    for (bool swapped : {false, true}) {
+      visitor["decks"][0]["modules"][3]["interface"] =
+          swapped ? "cargo" : "standard";
+      visitor["decks"][1]["modules"][1]["interface"] =
+          swapped ? "standard" : "cargo";
+      require(validate(visitor.dump(), orthogonal, schema).at("pass") == true,
+              "Swapping valid interfaces cannot change ordinary structure");
+      check_target(0, 5, "standard", !swapped);
+      check_target(1, upper_port, "cargo", !swapped);
+    }
+
+    // Both IDs exist, but a mismatched (deck, id) pair is not a target.
+    // Nor may the lookup fall back to an existing port on an absent deck.
+    for (const auto &[deck, id] :
+         std::array<std::pair<std::size_t, std::uint64_t>, 3>{{
+             {0, upper_port}, {1, 5}, {2, upper_port}}}) {
+      for (bool disabled : {false, true}) {
+        DockOptions options;
+        if (disabled)
+          options = {false, false, false, false};
+        const auto report = dock(station.dump(), deck, id, visitor.dump(),
+                                 orthogonal, schema, options);
+        require(report.at("pass") == false && report.at("status") == "FAIL" &&
+                    report.at("data").is_null() &&
+                    has_issue(report, "invalid_docking_target", "/target") &&
+                    !has_issue(report, "dock_no_matching_airlock") &&
+                    !has_issue(report, "pending_F21"),
+                "Invalid target identity is rejected even with all checks disabled");
+      }
+    }
+  });
   suite.run("alignment uses the selected port centre", [&] {
     auto station = blank("station");
     const auto near_port = add_module(station, "dockingPort", 10, 10);
@@ -911,6 +1007,102 @@ int main() {
                     matching.at("details") == counts &&
                     !has_issue(disabled, "pending_F21"),
                 "Disabling matching leaves the fitting rule-defined hangar certified");
+      }
+    }
+  });
+  suite.run("mixed station targets retain independently selected docking policies", [&] {
+    auto data = orthogonal.data();
+    for (auto &part : data["parts"]) {
+      if (part.at("id") == "stationHangar") {
+        part["w"] = 1;
+        part["h"] = 1;
+        part["docking"]["maxWidthM"] = 24;
+        part["docking"]["maxLengthM"] = 24;
+      }
+    }
+    const auto configured = changed_rules(data, schema);
+    auto station = orthogonal_station();
+    // Port ID 5 is standard, centred at (6.5,11.5). The cargo hangar
+    // has a different centre and no settled centre-distance requirement.
+    const auto hangar_id = add_module(station, "stationHangar", 8, 11, 0, "cargo");
+    require(validate(station.dump(), configured, schema).at("pass") == true,
+            "Both targets coexist on a structurally valid station");
+
+    for (const int airlock_y : {10, 9}) {
+      for (bool cargo_present : {false, true}) {
+        auto visitor = aligned_visitor();
+        visitor["decks"][0]["modules"][3]["y"] = airlock_y;
+        // The spare's centre is (6.5,13.5), outside both one-cell bounds.
+        // Changing its interface does not affect hull or crew access.
+        add_module(visitor, "airlock", 6, 13, 1,
+                   cargo_present ? "cargo" : "standard");
+        require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                "Both airlocks remain independently usable");
+
+        const bool port_fits = airlock_y == 10;
+        const int standard_count = cargo_present ? 1 : 2;
+        const int cargo_count = cargo_present ? 1 : 0;
+        auto port_details = port_policy_details();
+        port_details.update({{"airlockCount", 2},
+                             {"compatibleInterfaceCount", standard_count},
+                             {"exteriorOutwardCount", standard_count},
+                             {"sameDeckExteriorCount", standard_count},
+                             {"alignedAirlockCount", port_fits ? 1 : 0}});
+        const Json hangar_details = {{"airlockCount", 2},
+                                     {"compatibleInterfaceCount", cargo_count},
+                                     {"exteriorOutwardCount", cargo_count}};
+
+        for (bool matching : {true, false}) {
+          DockOptions options;
+          options.matchingAirlock = matching;
+          const auto port_report = dock(station.dump(), 0, 5, visitor.dump(),
+                                        configured, schema, options);
+          const auto hangar_report = dock(station.dump(), 0, hangar_id,
+                                          visitor.dump(), configured, schema, options);
+          const auto &port = port_report.at("data");
+          const auto &hangar = hangar_report.at("data");
+          const auto &port_check = port.at("checks").at("c");
+          const auto &hangar_check = hangar.at("checks").at("c");
+          require(port.at("target") == Json{{"deck", 0}, {"moduleId", 5},
+                                            {"kind", "port"}, {"interface", "standard"}} &&
+                      hangar.at("target") == Json{{"deck", 0}, {"moduleId", hangar_id},
+                                                 {"kind", "hangar"}, {"interface", "cargo"}},
+                  "Each request selects the specified target and its own interface");
+          const bool port_pass = !matching || port_fits;
+          const bool missing_hangar_airlock = matching && !cargo_present;
+          const bool hangar_pending = matching && cargo_present;
+          require(port_report.at("pass") == port_pass &&
+                      port_report.at("status") == (port_pass ? "PASS" : "FAIL") &&
+                      port.at("pending") == false && !port.contains("hangar") &&
+                      port_check.at("enabled") == matching &&
+                      port_check.at("status") ==
+                          (!matching ? "DISABLED" : port_fits ? "PASS" : "FAIL") &&
+                      port_check.at("details") == port_details &&
+                      has_issue(port_report, "dock_no_matching_airlock") ==
+                          (matching && !port_fits) &&
+                      !has_issue(port_report, "pending_F21"),
+                  "The selected port uses the inclusive axial boundary even beside a hangar");
+          require(hangar_report.at("pass") == !matching &&
+                      hangar_report.at("status") == (matching ? "FAIL" : "PASS") &&
+                      hangar.at("pending") == hangar_pending &&
+                      hangar.at("hangar").at("widthLengthFit") == true &&
+                      hangar.at("hangar").at("deckCountFits") == true &&
+                      hangar_check.at("enabled") == matching &&
+                      hangar_check.at("status") ==
+                          (!matching ? "DISABLED" : cargo_present ? "PENDING" : "FAIL") &&
+                      hangar_check.at("details") == hangar_details &&
+                      has_issue(hangar_report, "pending_F21") == hangar_pending &&
+                      has_issue(hangar_report, "dock_no_matching_airlock") ==
+                          missing_hangar_airlock &&
+                      !has_issue(hangar_report, "pending_F19"),
+                  "The selected hangar stays pending only for a compatible exterior airlock");
+          for (const auto *check : {"a", "b", "d"}) {
+            require(port.at("checks").at(check).at("enabled") == true &&
+                        port.at("checks").at(check).at("status") == "PASS" &&
+                        hangar.at("checks").at(check) == port.at("checks").at(check),
+                    "Target selection and matching switch leave other checks passing");
+          }
+        }
       }
     }
   });
