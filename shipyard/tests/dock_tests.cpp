@@ -599,6 +599,26 @@ void overlapping_supplemental_faults(const RulesSnapshot &active,
                        "/visitor/blueprint/decks/0/modules/4"),
             "Only the first airlock has an obstructed approach");
 
+    // Within (a) the two findings for one module must be sorted by code,
+    // just as in the top-level issue list, not by the order of the checks.
+    const Json expected_order = Json::array({
+        Json::array({"/visitor/blueprint/decks/0/modules/2", "blocked_approach"}),
+        Json::array({"/visitor/blueprint/decks/0/modules/2", "unreachable_component"}),
+        Json::array({"/visitor/blueprint/decks/0/modules/4", "unreachable_component"})});
+    const auto relevant_order = [](const Json &issues) {
+      Json order = Json::array();
+      for (const auto &item : issues)
+        if (item.at("code") == "blocked_approach" ||
+            item.at("code") == "unreachable_component")
+          order.push_back(Json::array({item.at("path"), item.at("code")}));
+      return order;
+    };
+    const auto &structural = report.at("data").at("checks").at("a")
+                                 .at("details").at("structuralIssues");
+    require(relevant_order(structural) == expected_order &&
+                relevant_order(report.at("issues")) == expected_order,
+            "Nested and public supplemental diagnostics have the same stable ordering");
+
     DockOptions options;
     options.matchingAirlock = false;
     const auto disabled = dock_at_port(station, ship, rules, schema, options);

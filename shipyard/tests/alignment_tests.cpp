@@ -546,6 +546,76 @@ int main() {
         certified_candidate_outcome(
             dock_at_port(carrier_port, craft, orthogonal, schema), false, 1);
       });
+  suite.run("target kind, not stock part ID, selects port alignment", [&] {
+    auto data = orthogonal.data();
+    // Exchange the docking roles of the two stock catalogue IDs. Both
+    // footprints stay 1x1 and the replacement hangar fits a complete visitor.
+    for (auto &part : data["parts"]) {
+      if (part.at("id") == "dockingPort") {
+        part["docking"] = {{"kind", "hangar"}, {"interface", "standard"},
+                           {"maxWidthM", 24}, {"maxLengthM", 24}, {"maxDecks", 2}};
+      } else if (part.at("id") == "stationHangar") {
+        part["w"] = 1;
+        part["h"] = 1;
+        part["docking"] = {{"kind", "port"}, {"interface", "standard"}};
+      }
+    }
+    auto hangar = orthogonal_station(); // Stock port ID, loaded hangar kind.
+    auto port = hangar;
+    port["decks"][0]["modules"].back()["type"] = "stationHangar";
+    for (bool legacy : {false, true}) {
+      auto policy = data;
+      if (legacy)
+        policy["docking"].erase("alignment");
+      const auto configured = changed_rules(policy, schema);
+      require(validate(port.dump(), configured, schema).at("pass") == true &&
+                  validate(hangar.dump(), configured, schema).at("pass") == true,
+              "Both rule-defined targets are structurally valid");
+      for (int y : {10, 9}) {
+        auto visitor = aligned_visitor();
+        visitor["decks"][0]["modules"][3]["y"] = y;
+        require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                "Both one-cell and two-cell visitors retain valid structure");
+
+        const auto certified = dock_at_port(port, visitor, configured, schema);
+        certified_candidate_outcome(certified, y == 10, 1);
+        require(certified.at("data").at("target").at("kind") == "port",
+                "A hangar-named part with port metadata uses the resolved rule");
+
+        const auto pending = dock_at_port(hangar, visitor, configured, schema);
+        const auto &result = pending.at("data");
+        const auto &checks = result.at("checks");
+        const Json counts = {{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
+                             {"exteriorOutwardCount", 1}};
+        require(pending.at("pass") == false && result.at("pending") == true &&
+                    result.at("target").at("kind") == "hangar" &&
+                    result.at("hangar").at("widthLengthFit") == true &&
+                    result.at("hangar").at("deckCountFits") == true &&
+                    checks.at("c").at("enabled") == true &&
+                    checks.at("c").at("status") == "PENDING" &&
+                    checks.at("c").at("details") == counts &&
+                    has_issue(pending, "pending_F21") &&
+                    !has_issue(pending, "pending_F19") &&
+                    !has_issue(pending, "dock_no_matching_airlock"),
+                "A port-named hangar remains pending at either centre distance");
+        for (const auto *other : {"a", "b", "d"})
+          require(checks.at(other).at("status") == "PASS",
+                  "Pending hangar alignment is the only blocking check");
+
+        DockOptions options;
+        options.matchingAirlock = false;
+        const auto disabled = dock_at_port(hangar, visitor, configured, schema, options);
+        const auto &matching = disabled.at("data").at("checks").at("c");
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("pending") == false &&
+                    matching.at("enabled") == false &&
+                    matching.at("status") == "DISABLED" &&
+                    matching.at("details") == counts &&
+                    !has_issue(disabled, "pending_F21"),
+                "Disabling matching leaves the fitting rule-defined hangar certified");
+      }
+    }
+  });
   suite.run("mixed candidates cannot combine their qualifying properties", [&] {
     const auto station = host();
     auto visitor = blank();
