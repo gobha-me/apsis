@@ -652,6 +652,100 @@ void overlapping_supplemental_faults(const RulesSnapshot &active,
     require_airlock_issue(both, "unreachable_component", "warning", 4, clear_id);
   }
 }
+// Host and visitor module identifiers are local to their respective
+// blueprints. Matching and host clearance must not conflate their findings.
+void host_visitor_clearance_collision(const RulesSnapshot &active,
+                                      const SchemaSet &schema) {
+  const auto rules = airlock_without_part_clearance(active, schema);
+  const auto station = fault('d').host;
+  auto ship = blocked_port_visitor();
+  add_module(ship, "airlock", 2, 8, 1); // Clear but two cells from the port.
+  ship = aligned_visitor(std::move(ship));
+  auto &modules = ship["decks"][0]["modules"];
+  std::swap(modules[3], modules[4]);
+  // Give the blocked visitor airlock the same local ID and array index
+  // as the host port, preserving the uniqueness of IDs within each input.
+  std::swap(modules[3]["id"], modules[4]["id"]);
+
+  const auto standalone = validate(ship.dump(), rules, schema);
+  require(standalone.at("pass") == true &&
+              !has_issue(standalone, "blocked_approach"),
+          "Visitor clearance is only a supplemental fault for this port");
+
+  constexpr std::string_view host_path = "/host/blueprint/decks/0/modules/4";
+  constexpr std::string_view visitor_path =
+      "/visitor/blueprint/decks/0/modules/4";
+  const auto host_validation = validate(station.dump(), rules, schema);
+  const auto &host_issues = host_validation.at("issues");
+  const auto ordinary = std::find_if(
+      host_issues.begin(), host_issues.end(), [](const Json &item) {
+        return item.at("code") == "blocked_approach" &&
+               item.at("path") == "/blueprint/decks/0/modules/4";
+      });
+  require(host_validation.at("pass") == false && ordinary != host_issues.end(),
+          "The selected host port has an ordinary structural clearance fault");
+  auto expected_host = *ordinary;
+  expected_host["path"] = host_path;
+
+  for (bool structural : {false, true}) {
+    for (bool matching : {false, true}) {
+      for (bool approach : {false, true}) {
+        DockOptions options;
+        options.structural = structural;
+        options.matchingAirlock = matching;
+        options.approachClearance = approach;
+        const auto report = dock_at_port(station, ship, rules, schema, options);
+        const auto &data = report.at("data");
+        const auto &checks = data.at("checks");
+        const auto &issues = report.at("issues");
+        const auto &nested =
+            checks.at("a").at("details").at("structuralIssues");
+        const bool visitor_fault = structural && matching;
+        const bool host_fault = structural && approach;
+        const bool pass = !approach && !visitor_fault;
+        require(
+            report.at("pass") == pass &&
+                report.at("status") == (pass ? "PASS" : "FAIL") &&
+                data.at("pending") == false &&
+                checks.at("a").at("status") ==
+                    (!structural ? "DISABLED"
+                                 : (matching || approach ? "FAIL" : "PASS")) &&
+                checks.at("b").at("status") == "PASS" &&
+                checks.at("c").at("status") ==
+                    (matching ? "PASS" : "DISABLED") &&
+                checks.at("c").at("details").at("alignedAirlockCount") == 1 &&
+                checks.at("d").at("status") ==
+                    (approach ? "FAIL" : "DISABLED") &&
+                !has_issue(report, "dock_no_matching_airlock") &&
+                !has_issue(report, "pending_F21"),
+            "Each switch changes only its own clearance requirement");
+
+        require(std::count(issues.begin(), issues.end(), expected_host) ==
+                        (host_fault ? 1 : 0) &&
+                    std::count(nested.begin(), nested.end(), expected_host) ==
+                        (approach ? 1 : 0) &&
+                    has_issue(report, "dock_blocked_approach", host_path) ==
+                        approach,
+                "Host clearance diagnostics retain their ordinary attribution");
+        if (visitor_fault) {
+          require_airlock_issue(report, "blocked_approach", "error", 4, 5);
+        } else {
+          require(
+              !has_issue(report, "blocked_approach", visitor_path) &&
+                  std::none_of(nested.begin(), nested.end(),
+                               [&](const Json &item) {
+                                 return item.at("code") == "blocked_approach" &&
+                                        item.at("path") == visitor_path;
+                               }),
+              "Disabled structural or matching check adds no visitor fault");
+        }
+        require(
+            !has_issue(report, "dock_blocked_approach", visitor_path),
+            "The dedicated host approach diagnostic cannot target the visitor");
+      }
+    }
+  }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -777,5 +871,7 @@ int main(int argc, char **argv) {
             [&] { port_airlock_without_command(active, schema); });
   suite.run("supplemental faults are distinct by code and module for ports only",
             [&] { overlapping_supplemental_faults(active, schema); });
+  suite.run("host and visitor clearance findings use separate blueprint paths",
+            [&] { host_visitor_clearance_collision(active, schema); });
   return suite.finish();
 }
