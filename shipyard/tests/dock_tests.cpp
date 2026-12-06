@@ -868,6 +868,89 @@ void clearance_alignment_transition(const RulesSnapshot &active,
     }
   }
 }
+void wide_module_identity(const RulesSnapshot &active,
+                          const SchemaSet &schema) {
+  // The two legal IDs share all low 32 bits. Their magnitude must not affect
+  // target selection, candidate eligibility or the structural issue identity.
+  constexpr std::uint64_t high_id = (1ULL << 53) - 2;
+  constexpr std::uint64_t low_id = (1ULL << 32) - 2;
+  auto data = active.data();
+  data["limits"]["maxModuleId"] = high_id;
+  for (auto &part : data["parts"])
+    if (part.at("id") == "airlock")
+      part["clearApproach"] = false;
+  const auto loaded = load_rules(data.dump(), schema);
+  require(loaded.ok(), "The largest permitted module ID limit loads");
+  const auto &rules = *loaded.value;
+
+  auto station = orthogonal_station();
+  add_module(station, "dockingPort", 8, 11);
+  station["decks"][0]["modules"][4]["id"] = high_id;
+  station["decks"][0]["modules"][5]["id"] = low_id;
+  station["nextId"] = high_id + 1;
+
+  auto ship = blocked_port_visitor();
+  add_module(ship, "airlock", 2, 8, 1);
+  ship = aligned_visitor(std::move(ship));
+  auto &modules = ship["decks"][0]["modules"];
+  modules[3]["id"] = high_id;
+  modules[5]["id"] = low_id;
+  ship["nextId"] = high_id + 1;
+
+  require(
+      validate(station.dump(), rules, schema).at("pass") == true &&
+          validate(ship.dump(), rules, schema).at("pass") == true,
+      "Distinct full-width IDs and the maximum nextId preserve valid designs");
+
+  for (bool reversed : {false, true}) {
+    if (reversed)
+      std::reverse(station["decks"][0]["modules"].begin(),
+                   station["decks"][0]["modules"].end());
+
+    // The high-ID port at (6,11) matches the blocked airlock at (6,10).
+    // The low-ID port at (8,11) matches neither of the visitor's airlocks.
+    const auto blocked =
+        dock(station.dump(), 0, high_id, ship.dump(), rules, schema);
+    require_port_checks(blocked, false, 1, "FAIL");
+    require(blocked.at("data").at("target").at("moduleId") == high_id,
+            "The full-width selected target ID survives docking");
+    require_airlock_issue(blocked, "blocked_approach", "error", 3, high_id);
+
+    const auto distant =
+        dock(station.dump(), 0, low_id, ship.dump(), rules, schema);
+    const auto &result = distant.at("data");
+    const auto &checks = result.at("checks");
+    require(result.at("target").at("moduleId") == low_id &&
+                distant.at("pass") == false && result.at("pending") == false &&
+                checks.at("a").at("status") == "PASS" &&
+                checks.at("b").at("status") == "PASS" &&
+                checks.at("d").at("status") == "PASS" &&
+                checks.at("c").at("status") == "FAIL" &&
+                checks.at("c").at("details").at("alignedAirlockCount") == 0 &&
+                has_issue(distant, "dock_no_matching_airlock") &&
+                !has_issue(distant, "blocked_approach") &&
+                !has_issue(distant, "pending_F21"),
+            "The port with colliding low bits has its own centre and outcome");
+  }
+
+  // Sliding only the distinct low-ID spare into alignment supplies a usable
+  // candidate without changing the high-ID blocked airlock's geometry.
+  modules[5]["y"] = 12;
+  const auto spare =
+      dock(station.dump(), 0, high_id, ship.dump(), rules, schema);
+  require_port_checks(spare, true, 2, "PASS");
+  require(!has_issue(spare, "blocked_approach"),
+          "A usable aligned spare is distinct from the blocked high-ID hatch");
+
+  data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+  const auto warning_rules = load_rules(data.dump(), schema);
+  require(warning_rules.ok(), "The clearance warning rules load");
+  const auto warning = dock(station.dump(), 0, high_id, ship.dump(),
+                            *warning_rules.value, schema);
+  require_port_checks(warning, true, 2, "PASS");
+  require_airlock_issue(warning, "blocked_approach", "warning", 3, high_id);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1072,5 +1155,7 @@ int main(int argc, char **argv) {
             [&] { overlapping_supplemental_faults(active, schema); });
   suite.run("host and visitor clearance findings use separate blueprint paths",
             [&] { host_visitor_clearance_collision(active, schema); });
+  suite.run("port selection and diagnostics retain full-width module IDs",
+            [&] { wide_module_identity(active, schema); });
   return suite.finish();
 }
