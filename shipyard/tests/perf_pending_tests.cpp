@@ -910,6 +910,9 @@ int main() {
            ScenarioLoad{"sublightFuelMass", {.sublightFuel = 0},
                         {.sublightFuel = 0.5}, 2},
            ScenarioLoad{"cargoMass", {.cargo = 0}, {.cargo = 0.5}, 10},
+           // Wren has two jump charges at 0.25 t per charge. Zero current
+           // jump fuel must not hide the positive mass of the loaded scenarios.
+           ScenarioLoad{"jumpFuelMass", {.jumpFuel = 0}, {.jumpFuel = 0.5}, 0.25},
        }) {
     suite.run(std::string("Wren keeps zero-mass scenarios with ") +
                   load.mass_input + " as loaded mass", [&] {
@@ -925,8 +928,17 @@ int main() {
       require(control.at("pass") == true &&
                   positive.at("currentMass") == load.half_mass &&
                   numerically_equal(positive.at("acceleration").get<double>(),
-                                    240 / load.half_mass, *loaded.value),
-              "A positive override gives Wren computable current acceleration");
+                                    240 / load.half_mass, *loaded.value) &&
+                  numerically_equal(positive.at("range").get<double>(),
+                                    100 / load.half_mass, *loaded.value),
+              "A positive override gives Wren computable current acceleration and range");
+      require(std::none_of(control.at("issues").begin(), control.at("issues").end(),
+                           [](const Json &entry) {
+                             return entry.at("code") == "stat_unavailable" &&
+                                    (entry.at("path") == "/performance/scenarios/current/acceleration" ||
+                                     entry.at("path") == "/performance/scenarios/current/range");
+                           }),
+              "Computable current metrics must not emit F20 warnings");
 
       const auto report = perf(source, *loaded.value, schema, load.empty);
       require(report.at("pass") == true && !has_issue(report, "formula_error"),
@@ -941,8 +953,15 @@ int main() {
         require(scenarios.at(name).at("mass") == 0,
                 "The unloaded scenario retains numeric zero mass");
         const auto path = "/performance/scenarios/" + name;
-        output_unavailable(report, path + "/acceleration", "acceleration");
-        output_unavailable(report, path + "/range", "range");
+        for (const std::string metric : {"acceleration", "range"}) {
+          output_unavailable(report, path + "/" + metric, metric);
+          const auto &evaluations =
+              unavailable_at(report, path + "/" + metric).at("details").at("evaluations");
+          require(evaluations.size() == 1 &&
+                      evaluations[0].at("operator") == "div" &&
+                      evaluations[0].at("denominator") == 0,
+                  "The unavailable scenario metric identifies its zero mass divisor");
+        }
       }
       for (const auto *name : {"half", "full"}) {
         const auto &scenario = scenarios.at(name);
