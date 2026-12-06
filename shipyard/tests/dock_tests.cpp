@@ -766,6 +766,108 @@ void host_visitor_clearance_collision(const RulesSnapshot &active,
     }
   }
 }
+
+void clearance_alignment_transition(const RulesSnapshot &active,
+                                    const SchemaSet &schema) {
+  // Only the selected port moves: (6,11) is one axial cell from
+  // the blocked visitor at (6,10), while (7,11) is diagonal.
+  // The clear visitor at (6,13) remains out of range in both cases.
+  auto ship = blocked_port_visitor();
+  add_module(ship, "airlock", 2, 8, 1);
+  ship = aligned_visitor(std::move(ship));
+  constexpr std::string_view path = "/visitor/blueprint/decks/0/modules/3";
+  for (bool ordinary : {false, true}) {
+    auto data = active.data();
+    for (auto &part : data["parts"])
+      if (part.at("id") == "airlock")
+        part["clearApproach"] = ordinary;
+    data["validation"]["checks"]["docking"]["severity"] = "warning";
+    const auto loaded = load_rules(data.dump(), schema);
+    require(loaded.ok(), "Both clearance policies must load");
+    const auto &configured = *loaded.value;
+    const auto standalone = validate(ship.dump(), configured, schema);
+    require(standalone.at("pass") == !ordinary &&
+                has_issue(standalone, "blocked_approach",
+                          "/blueprint/decks/0/modules/3") == ordinary,
+            "The visitor's ordinary clearance fault depends only on "
+            "the part rule");
+
+    for (bool aligned : {false, true}) {
+      auto host = orthogonal_station();
+      if (!aligned)
+        host["decks"][0]["modules"].back()["x"] = 7;
+      require(validate(host.dump(), configured, schema).at("pass") == true,
+              "Both target positions keep the host valid");
+
+      for (bool structural : {false, true}) {
+        for (bool matching : {false, true}) {
+          DockOptions options;
+          options.structural = structural;
+          options.matchingAirlock = matching;
+          const auto report =
+              dock_at_port(host, ship, configured, schema, options);
+          const auto &result = report.at("data");
+          const auto &checks = result.at("checks");
+          const auto &counts = checks.at("c").at("details");
+          const bool supplemental = structural && matching && aligned;
+          const bool clearance = structural && (ordinary || supplemental);
+          const bool mismatch = matching && !aligned;
+          const bool pass = !clearance && !mismatch;
+          require(report.at("pass") == pass &&
+                      report.at("status") == (pass ? "PASS" : "FAIL") &&
+                      result.at("pending") == false &&
+                      checks.at("a").at("enabled") == structural &&
+                      checks.at("c").at("enabled") == matching &&
+                      checks.at("a").at("status") == (!structural ? "DISABLED"
+                                                      : clearance ? "FAIL"
+                                                                  : "PASS") &&
+                      checks.at("b").at("status") == "PASS" &&
+                      checks.at("d").at("status") == "PASS" &&
+                      checks.at("c").at("status") == (!matching ? "DISABLED"
+                                                      : aligned ? "PASS"
+                                                                : "FAIL") &&
+                      counts.at("airlockCount") == 2 &&
+                      counts.at("compatibleInterfaceCount") == 2 &&
+                      counts.at("exteriorOutwardCount") == 2 &&
+                      counts.at("sameDeckExteriorCount") == 2 &&
+                      counts.at("alignedAirlockCount") == (aligned ? 1 : 0) &&
+                      !has_issue(report, "pending_F21"),
+                  "Alignment and ordinary clearance have independent "
+                  "outcomes even when both fail");
+
+          const auto &issues = report.at("issues");
+          const auto is_matching = [](const Json &item) {
+            return item.at("code") == "dock_no_matching_airlock";
+          };
+          require(std::count_if(issues.begin(), issues.end(), is_matching) ==
+                      (mismatch ? 1 : 0),
+                  "Only enabled failed alignment emits its diagnostic");
+          if (mismatch) {
+            const auto found =
+                std::find_if(issues.begin(), issues.end(), is_matching);
+            require(found->at("severity") == "warning" &&
+                        found->at("path") == "/visitor/blueprint/decks",
+                    "Warning-severity alignment failure remains blocking");
+          }
+          const auto &nested =
+              checks.at("a").at("details").at("structuralIssues");
+          const auto is_clearance = [&](const Json &item) {
+            return item.at("code") == "blocked_approach" &&
+                   item.at("path") == path;
+          };
+          require(std::count_if(nested.begin(), nested.end(), is_clearance) ==
+                          (ordinary || supplemental ? 1 : 0) &&
+                      std::count_if(issues.begin(), issues.end(),
+                                    is_clearance) == (clearance ? 1 : 0),
+                  "Ordinary faults persist in measurements; supplemental "
+                  "faults require both checks and an aligned candidate");
+          if (clearance)
+            require_airlock_issue(report, "blocked_approach", "error", 3, 4);
+        }
+      }
+    }
+  }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -956,6 +1058,8 @@ int main(int argc, char **argv) {
           }
         }
       });
+  suite.run("ordinary clearance survives the transition to failed alignment",
+            [&] { clearance_alignment_transition(active, schema); });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
   suite.run("aligned spare preserves an ordinarily blocked airlock error",
