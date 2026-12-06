@@ -455,5 +455,104 @@ int main() {
                         }),
             "definite hangar oversize must expose a structured size error");
   });
+  suite.run(
+      "port clearance and exterior filters remain local to their deck", [&] {
+        const auto configured = orthogonal_rules(active, schema);
+        auto station = orthogonal_station();
+        auto visitor = aligned_visitor();
+        add_module(visitor, "airlock", 6, 13, 1); // Clear, but two cells away.
+
+        // The selected port faces down from (6,11); the aligned hatch faces
+        // left from (6,10). Put floor and a nonwalkable component directly
+        // across each outward face in projection, but on deck one rather than
+        // the selected deck zero. Paired ladders keep the upper rooms usable.
+        const auto upper_room = [](Json &design, int x, int y, int w, int h,
+                                   int seat_x, int seat_y) {
+          add_module(design, "ladder", 8, 10);
+          auto upper = blank();
+          upper["nextId"] = design.at("nextId");
+          fill_rectangle(upper, x, y, w, h);
+          add_module(upper, "ladder", 8, 10);
+          add_module(upper, "shuttleSeats", seat_x, seat_y);
+          design["nextId"] = upper.at("nextId");
+          design["decks"].push_back(std::move(upper["decks"][0]));
+        };
+        upper_room(station, 6, 10, 3, 4, 6, 12);
+        upper_room(visitor, 4, 10, 5, 2, 5, 10);
+        require(
+            validate(station.dump(), configured, schema).at("pass") == true &&
+                validate(visitor.dump(), configured, schema).at("pass") == true,
+            "Projected obstructions on another deck leave both hulls valid");
+
+        // Introduce the same projected floor cells on the docking deck, one
+        // side at a time and then together. The visitor still has its clear
+        // spare, so the only ordinary visitor fault is the obstructed hatch.
+        for (bool host_blocked : {false, true}) {
+          for (bool visitor_blocked : {false, true}) {
+            auto host_case = station;
+            auto visitor_case = visitor;
+            if (host_blocked)
+              host_case["decks"][0]["floors"]["6,12"] = true;
+            if (visitor_blocked)
+              visitor_case["decks"][0]["floors"]["5,10"] = true;
+
+            const auto report =
+                dock_at_port(host_case, visitor_case, configured, schema);
+            const auto &data = report.at("data");
+            const auto &checks = data.at("checks");
+            const bool pass = !host_blocked && !visitor_blocked;
+            require(
+                report.at("pass") == pass &&
+                    report.at("status") == (pass ? "PASS" : "FAIL") &&
+                    data.at("pending") == false &&
+                    !has_issue(report, "pending_F21") &&
+                    !data.contains("hangar"),
+                "Only obstructions on the selected deck affect port docking");
+            require(checks.at("a").at("status") == (pass ? "PASS" : "FAIL") &&
+                        checks.at("b").at("status") == "PASS" &&
+                        checks.at("c").at("status") ==
+                            (visitor_blocked ? "FAIL" : "PASS") &&
+                        checks.at("d").at("status") ==
+                            (host_blocked ? "FAIL" : "PASS"),
+                    "Only the obstructed side affects its dedicated check");
+            const auto &matching = checks.at("c").at("details");
+            require(matching.at("airlockCount") == 2 &&
+                        matching.at("compatibleInterfaceCount") == 2 &&
+                        matching.at("exteriorOutwardCount") ==
+                            (visitor_blocked ? 1 : 2) &&
+                        matching.at("sameDeckExteriorCount") ==
+                            (visitor_blocked ? 1 : 2) &&
+                        matching.at("alignedAirlockCount") ==
+                            (visitor_blocked ? 0 : 1) &&
+                        checks.at("d").at("details").at("approachClear") ==
+                            !host_blocked,
+                    "An exterior candidate is counted using its own deck only");
+            require(
+                has_issue(report, "dock_blocked_approach",
+                          "/host/blueprint/decks/0/modules/4") ==
+                        host_blocked &&
+                    has_issue(report, "blocked_approach",
+                              "/visitor/blueprint/decks/0/modules/3") ==
+                        visitor_blocked &&
+                    has_issue(report, "dock_no_matching_airlock",
+                              "/visitor/blueprint/decks") == visitor_blocked &&
+                    !has_issue(report, "missing_airlock"),
+                "Same-deck obstruction diagnoses the actual target or hatch");
+
+            DockOptions options;
+            options.structural = false;
+            options.approachClearance = false;
+            const auto isolated = dock_at_port(host_case, visitor_case,
+                                               configured, schema, options);
+            require(isolated.at("pass") == !visitor_blocked &&
+                        isolated.at("data").at("checks").at("c") ==
+                            checks.at("c") &&
+                        !has_issue(isolated, "blocked_approach") &&
+                        !has_issue(isolated, "dock_blocked_approach"),
+                    "Disabling structural and approach reporting cannot change "
+                    "deck-local exterior eligibility");
+          }
+        }
+      });
   return suite.finish();
 }
