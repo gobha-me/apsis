@@ -976,6 +976,75 @@ int main() {
     });
   }
 
+  suite.run("fractional jump fuel contributes before whole-unit loaded mass rounding", [&] {
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    changed["performance"]["jumpFuelMassPerCharge"] = 0.125;
+    changed["formulas"]["loadedMass"] = Json::array({"mul", 8, "jumpFuelMass"});
+    changed["formulas"]["deltaV"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Whole-unit precision and fractional fuel mass must load");
+    const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+    // Wren carries two charges. Even full fuel weighs less than half a ton;
+    // rounding that intermediate to whole tons would lose every positive
+    // loaded-mass value. Only the final loadedMass is rounded.
+    for (const auto fraction : {0.0, 0.5}) {
+      const auto report = perf(source, *loaded.value, schema, {.jumpFuel = fraction});
+      require(report.at("pass") == true && !has_issue(report, "formula_error"),
+              "Zero and positive current loads must both retain the valid scenarios");
+      const auto &performance = report.at("data").at("performance");
+      require(performance.at("currentMass") == 2 * fraction &&
+                  performance.at("scenarios").at("current").at("jumpFuelMass") == 0.25 * fraction,
+              "Current mass is rounded only after evaluating the loaded-mass formula");
+      for (const auto *name : {"current", "empty", "half", "full"}) {
+        const auto scenario_fraction = std::string_view(name) == "current" ? fraction :
+            std::string_view(name) == "empty" ? 0.0 :
+            std::string_view(name) == "half" ? 0.5 : 1.0;
+        const auto &scenario = performance.at("scenarios").at(name);
+        const auto mass = 2 * scenario_fraction;
+        require(scenario.at("jumpFuelMass") == 0.25 * scenario_fraction &&
+                    scenario.at("mass") == mass,
+                "Each scenario preserves raw fractional fuel mass and final rounded mass");
+        const auto path = "/performance/scenarios/" + std::string(name);
+        if (mass == 0) {
+          output_unavailable(report, path + "/acceleration", "acceleration");
+          output_unavailable(report, path + "/range", "range");
+        } else {
+          require(scenario.at("acceleration") == 240 / mass &&
+                      scenario.at("range") == 100 / mass,
+                  "Positive rounded mass yields numeric acceleration and range");
+          require(std::none_of(report.at("issues").begin(), report.at("issues").end(),
+                              [&](const Json &entry) {
+                                return entry.at("code") == "stat_unavailable" &&
+                                    (entry.at("path") == path + "/acceleration" ||
+                                     entry.at("path") == path + "/range");
+                              }),
+                  "Computable metrics must not have F20 warnings");
+        }
+      }
+    }
+  });
+
+  suite.run("zero mass per jump charge cannot supply a positive loaded mass witness", [&] {
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    changed["performance"]["jumpFuelMassPerCharge"] = 0;
+    changed["formulas"]["loadedMass"] = Json::array({"mul", 8, "jumpFuelMass"});
+    changed["formulas"]["deltaV"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A zero mass per charge is a legal rule input");
+    const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+    for (const auto fraction : {0.0, 1.0}) {
+      const auto report = perf(source, *loaded.value, schema, {.jumpFuel = fraction});
+      const auto &error = formula_error_at(
+          report, "/formulas/acceleration", "/performance/scenarios/current/acceleration");
+      require(error.at("details").at("operator") == "div" &&
+                  error.at("details").at("denominator") == 0 &&
+                  !has_issue(report, "stat_unavailable"),
+              "An always-zero loaded-mass expression remains F10, even with charges loaded");
+    }
+  });
+
   // Decisions: Luna, under owner delegation 2026-11-23. Expectations below
   // come from zero material, actual rule operands and the public n/a contract.
   suite.run("N1 literal zero-cell JSON agrees with blank authoring and round trips", [&] {
