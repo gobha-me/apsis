@@ -1280,13 +1280,76 @@ int main() {
     outcome(run(station, ship(10, 10), legacy_stock, schema),
             false, 1, 1, 1, 1, 0);
   });
+  suite.run("integral JSON representations preserve the exact port boundary",
+            [&] {
+    auto data = orthogonal.data();
+    data["docking"]["alignment"]["maxDistanceCells"] = 1.0;
+    for (auto &part : data["parts"]) {
+      if (part.at("id") == "dockingPort" || part.at("id") == "airlock") {
+        part["w"] = 1.0;
+        part["h"] = 1.0;
+      }
+    }
+    const auto decimal_rules = changed_rules(data, schema);
+
+    // JSON integer fields accept mathematical integers, even when their
+    // serialized representation has a decimal point. Keep complete valid
+    // hulls and vary the selected port and airlock fields only.
+    auto station = orthogonal_station();
+    auto &port = station["decks"][0]["modules"].back();
+    port["x"] = 6.0;
+    port["y"] = 11.0;
+    port["r"] = 0.0;
+    require(validate(station.dump(), decimal_rules, schema).at("pass") == true,
+            "Integral decimal port coordinates preserve a valid host");
+
+    for (int y : {9, 10, 11, 12, 13}) {
+      auto visitor = aligned_visitor();
+      visitor["decks"][0]["modules"][3]["y"] = y;
+      const auto integer_report = dock_at_port(
+          orthogonal_station(), visitor, orthogonal, schema);
+      auto &hatch = visitor["decks"][0]["modules"][3];
+      hatch["x"] = 6.0;
+      hatch["y"] = static_cast<double>(y);
+      hatch["r"] = 1.0;
+      require(validate(visitor.dump(), decimal_rules, schema).at("pass") == true,
+              "Integral decimal airlock coordinates preserve valid structure");
+      const auto decimal_report =
+          dock_at_port(station, visitor, decimal_rules, schema);
+      certified_candidate_outcome(decimal_report, y >= 10 && y <= 12, 1);
+      require(decimal_report.at("data") == integer_report.at("data") &&
+                  decimal_report.at("issues") == integer_report.at("issues"),
+              "Integral input notation changes neither measured alignment nor diagnostics");
+    }
+
+    // Fractional module positions are not admissible, even if rounding
+    // would yield a qualifying one-cell or coincident placement. Turning off
+    // every docking check cannot bypass schema validation.
+    for (double y : {9.9999999, 10.0000001, 11.0000001}) {
+      auto visitor = aligned_visitor();
+      visitor["decks"][0]["modules"][3]["y"] = y;
+      auto options = isolated();
+      options.matchingAirlock = false;
+      const auto rejected =
+          dock_at_port(station, visitor, decimal_rules, schema, options);
+      require(rejected.at("pass") == false &&
+                  rejected.at("status") == "FAIL" &&
+                  rejected.at("data").is_null() &&
+                  has_issue(rejected, "schema_error", "/visitor/decks/0/modules/3/y") &&
+                  !has_issue(rejected, "dock_no_matching_airlock") &&
+                  !has_issue(rejected, "pending_F21"),
+              "Near-integral geometry fails import before alignment checks");
+    }
+  });
   suite.run("schema rejects exceptions to the approved port policy", [&] {
-    const std::array<std::pair<const char *, Json>, 10> invalid{{
+    const std::array<std::pair<const char *, Json>, 16> invalid{{
         {"targetKind", "hangar"}, {"sameDeck", false}, {"singleAxis", false},
         {"referencePoint", "origins"}, {"distanceMetric", "euclidean"},
         {"maxDistanceCells", -1}, {"maxDistanceCells", 0},
         {"maxDistanceCells", 0.5}, {"maxDistanceCells", 2},
-        {"maxDistanceCells", 1e100}}};
+        {"maxDistanceCells", 1e100}, {"maxDistanceCells", 0.9999999},
+        {"maxDistanceCells", 1.0000001}, {"maxDistanceCells", true},
+        {"maxDistanceCells", "1"}, {"sameDeck", 1}, {"singleAxis", "true"}}};
     for (const auto &[key, value] : invalid) {
       auto data = active.data();
       data["docking"]["alignment"][key] = value;
