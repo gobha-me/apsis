@@ -861,6 +861,81 @@ int main(int argc, char **argv) {
             [&] { structural_airlock_fault(true, active, schema); });
   suite.run("only an aligned spare can substitute for a blocked port airlock",
             [&] { spare_airlock_alignment_boundary(active, schema); });
+  suite.run(
+      "omitted port policy retains supplemental clearance severity and "
+      "switches",
+      [&] {
+        auto data = airlock_without_part_clearance(active, schema).data();
+        const auto station = orthogonal_station();
+        auto ship = blocked_port_visitor();
+        // The blocked candidate is aligned; the clear one is two cells away.
+        add_module(ship, "airlock", 2, 8, 1);
+        ship = aligned_visitor(std::move(ship));
+
+        for (const auto *severity : {"error", "warning"}) {
+          data["validation"]["checks"]["blocked_approach"]["severity"] =
+              severity;
+          const auto configured = load_rules(data.dump(), schema);
+          auto old_data = data;
+          old_data["docking"].erase("alignment");
+          const auto legacy = load_rules(old_data.dump(), schema);
+          require(
+              configured.ok() && legacy.ok(),
+              "Both explicit and older v4 rules load with the chosen severity");
+          const auto standalone = validate(ship.dump(), *legacy.value, schema);
+          require(standalone.at("pass") == true &&
+                      !has_issue(standalone, "blocked_approach"),
+                  "Ordinary validation accepts the independently clear spare");
+
+          for (bool structural : {false, true}) {
+            for (bool matching : {false, true}) {
+              DockOptions options;
+              options.structural = structural;
+              options.matchingAirlock = matching;
+              auto explicit_report = dock_at_port(
+                  station, ship, *configured.value, schema, options);
+              auto legacy_report =
+                  dock_at_port(station, ship, *legacy.value, schema, options);
+              require(explicit_report.at("rulesSha256") ==
+                              configured.value->sha256() &&
+                          legacy_report.at("rulesSha256") ==
+                              legacy.value->sha256(),
+                      "Each docking report identifies its own rules bytes");
+              explicit_report.erase("rulesSha256");
+              legacy_report.erase("rulesSha256");
+              require(explicit_report == legacy_report,
+                      "The fallback preserves supplemental findings and all "
+                      "switch outcomes");
+              const bool supplement = structural && matching;
+              const bool pass =
+                  !supplement || std::string_view(severity) == "warning";
+              const auto &result = legacy_report.at("data");
+              const auto &checks = result.at("checks");
+              require(
+                  legacy_report.at("pass") == pass &&
+                      legacy_report.at("status") == (pass ? "PASS" : "FAIL") &&
+                      result.at("pending") == false &&
+                      checks.at("a").at("status") == (!structural ? "DISABLED"
+                                                      : pass      ? "PASS"
+                                                                  : "FAIL") &&
+                      checks.at("b").at("status") == "PASS" &&
+                      checks.at("c").at("status") ==
+                          (matching ? "PASS" : "DISABLED") &&
+                      checks.at("c").at("details").at("alignedAirlockCount") ==
+                          1 &&
+                      checks.at("d").at("status") == "PASS" &&
+                      has_issue(legacy_report, "blocked_approach") ==
+                          supplement &&
+                      !has_issue(legacy_report, "pending_F21"),
+                  "Older rules enforce only enabled checks at their active "
+                  "severities");
+              if (supplement)
+                require_airlock_issue(legacy_report, "blocked_approach",
+                                      severity, 3, 4);
+            }
+          }
+        }
+      });
   suite.run("one aligned airlock must satisfy both active structural rules",
             [&] { split_airlock_faults(active, schema); });
   suite.run("aligned spare preserves an ordinarily blocked airlock error",

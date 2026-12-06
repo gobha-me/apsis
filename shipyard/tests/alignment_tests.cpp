@@ -871,6 +871,69 @@ int main() {
               false, 1, 1, 0, 0, 0);
     }
   });
+  suite.run(
+      "grid corners certify independent outward headings and axial bounds",
+      [&] {
+        const int width = orthogonal.data().at("grid").at("w").get<int>();
+        const int height = orthogonal.data().at("grid").at("h").get<int>();
+        constexpr int hull = 10;
+        for (bool right : {false, true}) {
+          for (bool bottom : {false, true}) {
+            const int left = right ? width - hull : 0;
+            const int top = bottom ? height - hull : 0;
+            const int x = right ? width - 1 : 0;
+            const int y = bottom ? height - 1 : 0;
+            const int horizontal = right ? 3 : 1;
+            const int vertical = bottom ? 0 : 2;
+
+            const auto body = [&](std::string_view kind) {
+              auto design = blank(kind);
+              fill_rectangle(design, left, top, hull, hull);
+              add_module(design, "cockpit", left + 1, top + 1);
+              add_module(design, "microReactor", left + 3, top + 1);
+              add_module(design, "microLifeSupport", left + 5, top + 1);
+              return design;
+            };
+
+            // At a corner, each design can independently face either adjoining
+            // exterior side. The alignment convention is about centres, not
+            // equal or opposing headings. Neither outward face wraps the grid.
+            for (bool horizontal_airlock : {false, true}) {
+              auto station = body("station");
+              add_module(station, "airlock", left, top + 4, 1);
+              add_module(station, "dockingPort", x, y,
+                         horizontal_airlock ? vertical : horizontal);
+              require(validate(station.dump(), orthogonal, schema).at("pass") ==
+                          true,
+                      "The corner port and independent station airlock are "
+                      "structurally valid");
+
+              for (int distance : {0, 1, 2}) {
+                auto visitor = body("ship");
+                // Slide along the facing edge, without changing the outward
+                // direction or moving any other part of the hull.
+                const int air_x =
+                    x +
+                    (horizontal_airlock ? 0 : (right ? -distance : distance));
+                const int air_y =
+                    y +
+                    (horizontal_airlock ? (bottom ? -distance : distance) : 0);
+                add_module(visitor, "airlock", air_x, air_y,
+                           horizontal_airlock ? horizontal : vertical);
+                add_module(visitor, "microEngine", left + 4, top + 8);
+                require(
+                    validate(visitor.dump(), orthogonal, schema).at("pass") ==
+                        true,
+                    "Every edge placement retains independent visitor "
+                    "structure and clearance");
+                certified_candidate_outcome(
+                    dock_at_port(station, visitor, orthogonal, schema),
+                    distance <= 1, 1);
+              }
+            }
+          }
+        }
+      });
   suite.run("full real control certifies while old distant geometry fails c", [&] {
     require(validate(aligned_visitor().dump(), orthogonal, schema).at("pass") == true,
             "Translated real visitor independently passes structural validation");
