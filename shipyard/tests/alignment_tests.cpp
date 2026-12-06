@@ -1210,6 +1210,111 @@ int main() {
       }
     }
   });
+  suite.run("wrong-deck airlock rejects a port but leaves a hangar pending", [&] {
+    auto data = orthogonal.data();
+    for (auto &part : data["parts"]) {
+      if (part.at("id") == "stationHangar") {
+        part["w"] = 1;
+        part["h"] = 1;
+        part["docking"]["maxWidthM"] = 24;
+        part["docking"]["maxLengthM"] = 24;
+      }
+    }
+    // Connect a small upper deck to the ordinary station. Its selected
+    // target has the same centre as the lower port, but no visitor deck
+    // at that array index. Replacing just its part kind leaves the host
+    // geometry, crew route, clearance and selected module ID unchanged.
+    auto station = orthogonal_station();
+    add_module(station, "ladder", 8, 10);
+    auto upper = blank();
+    upper["nextId"] = station.at("nextId");
+    fill_rectangle(upper, 6, 10, 3, 2);
+    add_module(upper, "ladder", 8, 10);
+    const auto target_id = add_module(upper, "dockingPort", 6, 11);
+    station["nextId"] = upper.at("nextId");
+    station["decks"].push_back(std::move(upper["decks"][0]));
+    auto hangar_station = station;
+    hangar_station["decks"][1]["modules"][1]["type"] = "stationHangar";
+
+    for (bool legacy : {false, true}) {
+      auto policy = data;
+      if (legacy)
+        policy["docking"].erase("alignment");
+      const auto configured = changed_rules(policy, schema);
+      require(validate(station.dump(), configured, schema).at("pass") == true &&
+                  validate(hangar_station.dump(), configured, schema).at("pass") ==
+                      true,
+              "Both upper-deck target variants are independently valid");
+
+      for (int y : {10, 11}) {
+        auto visitor = aligned_visitor();
+        visitor["decks"][0]["modules"][3]["y"] = y;
+        require(validate(visitor.dump(), configured, schema).at("pass") == true,
+                "The one-deck visitor has a clear, reachable airlock");
+        certified_candidate_outcome(
+            dock_at_port(station, visitor, configured, schema), true, 1);
+
+        auto port_counts = port_policy_details();
+        port_counts.update({{"airlockCount", 1},
+                            {"compatibleInterfaceCount", 1},
+                            {"exteriorOutwardCount", 1},
+                            {"sameDeckExteriorCount", 0},
+                            {"alignedAirlockCount", 0}});
+        const Json hangar_counts = {{"airlockCount", 1},
+                                   {"compatibleInterfaceCount", 1},
+                                   {"exteriorOutwardCount", 1}};
+
+        for (bool matching : {true, false}) {
+          DockOptions options;
+          options.matchingAirlock = matching;
+          const auto port = dock(station.dump(), 1, target_id, visitor.dump(),
+                                 configured, schema, options);
+          const auto hangar = dock(hangar_station.dump(), 1, target_id,
+                                   visitor.dump(), configured, schema, options);
+          const auto &port_data = port.at("data");
+          const auto &hangar_data = hangar.at("data");
+          const auto &port_checks = port_data.at("checks");
+          const auto &hangar_checks = hangar_data.at("checks");
+          require(port_data.at("target") ==
+                      Json{{"deck", 1}, {"moduleId", target_id},
+                           {"kind", "port"}, {"interface", "standard"}} &&
+                      hangar_data.at("target") ==
+                          Json{{"deck", 1}, {"moduleId", target_id},
+                               {"kind", "hangar"}, {"interface", "standard"}},
+                  "Both calls retain the selected upper-deck target identity");
+          require(port.at("pass") == !matching &&
+                      port.at("status") == (matching ? "FAIL" : "PASS") &&
+                      port_data.at("pending") == false &&
+                      !port_data.contains("hangar") &&
+                      port_checks.at("c").at("enabled") == matching &&
+                      port_checks.at("c").at("status") ==
+                          (matching ? "FAIL" : "DISABLED") &&
+                      port_checks.at("c").at("details") == port_counts &&
+                      has_issue(port, "dock_no_matching_airlock") == matching &&
+                      !has_issue(port, "pending_F21"),
+                  "Coincident or one-cell centres cannot excuse a port deck mismatch");
+          require(hangar.at("pass") == !matching &&
+                      hangar.at("status") == (matching ? "FAIL" : "PASS") &&
+                      hangar_data.at("pending") == matching &&
+                      hangar_data.at("hangar").at("widthLengthFit") == true &&
+                      hangar_data.at("hangar").at("deckCountFits") == true &&
+                      hangar_checks.at("c").at("enabled") == matching &&
+                      hangar_checks.at("c").at("status") ==
+                          (matching ? "PENDING" : "DISABLED") &&
+                      hangar_checks.at("c").at("details") == hangar_counts &&
+                      has_issue(hangar, "pending_F21") == matching &&
+                      !has_issue(hangar, "dock_no_matching_airlock") &&
+                      !has_issue(hangar, "pending_F19"),
+                  "A fitting hangar awaits F21 without enforcing the port deck rule");
+          for (const auto *check : {"a", "b", "d"})
+            require(port_checks.at(check).at("enabled") == true &&
+                        port_checks.at(check).at("status") == "PASS" &&
+                        hangar_checks.at(check) == port_checks.at(check),
+                    "The deck convention must not modify other docking checks");
+        }
+      }
+    }
+  });
   suite.run("each candidate uses its own rotated catalogue footprint", [&] {
     auto data = orthogonal.data();
     dimensions(data, 1, 2, 1, 1);
