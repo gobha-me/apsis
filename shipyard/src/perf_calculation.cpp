@@ -249,8 +249,19 @@ struct Calculator {
         }
         if (ranges.contains("thrust")) ranges.at("thrust") = part_total_range("thrustKN");
         if (needs_exhaust) {
+            // The dependency is unavailable because its current burn rate is
+            // zero. Bound its computable design domain instead: a positive
+            // total cannot be smaller than the least positive catalog rate.
+            const auto burn = part_total_range("burnRate");
+            auto minimum_burn = std::numeric_limits<double>::infinity();
+            for (const auto& part : rules.at("parts")) {
+                const auto rate = part.value("burnRate", 0.0);
+                if (rate > 0) minimum_burn = std::min(minimum_burn, rate);
+            }
+            const auto positive_burn = FormulaRange::finite(minimum_burn, burn.upper);
+            if (!positive_burn) return false;
             const auto exhaust = bound_formula(rules.at("formulas").at("exhaustVelocity"),
-                {{"thrust", part_total_range("thrustKN")}, {"burnRate", part_total_range("burnRate")}});
+                {{"thrust", part_total_range("thrustKN")}, {"burnRate", *positive_burn}});
             if (!exhaust) return false;
             ranges.emplace("exhaustVelocity", *exhaust);
         }
