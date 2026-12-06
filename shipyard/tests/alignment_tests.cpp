@@ -1894,6 +1894,126 @@ int main() {
           }
         }
       });
+  suite.run("rotated out-of-grid hatch remains a structural fault", [&] {
+    auto data = orthogonal.data();
+    dimensions(data, 1, 1, 1, 3);
+    const auto configured = changed_rules(data, schema);
+    const int right = data.at("grid").at("w").get<int>() - 1;
+    const int left = right - 9;
+
+    const auto body = [&](std::string_view kind) {
+      auto design = blank(kind);
+      fill_rectangle(design, left, 2, 10, 10);
+      add_module(design, "cockpit", left + 1, 3);
+      add_module(design, "microReactor", left + 3, 3);
+      add_module(design, "microLifeSupport", left + 5, 3);
+      return design;
+    };
+    auto station = body("station");
+    add_module(station, "airlock", left, 5, 1);
+    add_module(station, "dockingPort", right, 7, 3);
+    require(validate(station.dump(), configured, schema).at("pass") == true,
+            "The one-cell port is valid at the right grid edge");
+
+    struct Placement {
+      int offset;
+      int y;
+      bool aligned;
+      bool supported;
+    };
+    // The right-facing 3x1 visitor footprint ends at the grid edge in
+    // the first row. Sliding it right gives coincident centres, then
+    // exactly one cell of separation, despite its unsupported overhang.
+    // All four module origins are legal input coordinates.
+    constexpr std::array<Placement, 4> placements{{
+        {-2, 7, true, true},
+        {-1, 7, true, false},
+        {0, 7, true, false},
+        {0, 8, false, false},
+    }};
+    constexpr std::string_view path = "/blueprint/decks/0/modules/3";
+    const std::string dock_path = "/visitor" + std::string(path);
+
+    for (const auto &placement : placements) {
+      auto visitor = body("ship");
+      const auto hatch_id = add_module(visitor, "airlock",
+                                       right + placement.offset, placement.y, 3);
+      add_module(visitor, "microEngine", left + 7, 10);
+      const auto standalone = validate(visitor.dump(), configured, schema);
+      require(standalone.at("pass") == placement.supported &&
+                  standalone.at("data").is_object(),
+              "Only footprints contained in the grid have valid structure");
+      Json expected_findings = Json::array();
+      for (const auto *code : {"module_out_of_bounds", "missing_floor"}) {
+        const auto &issues = standalone.at("issues");
+        const auto found = std::find_if(issues.begin(), issues.end(),
+                                       [&](const Json &item) {
+          return item.at("code") == code && item.at("path") == path;
+        });
+        require((found == issues.end()) == placement.supported,
+                "The standalone validator identifies both overhang faults");
+        if (found != issues.end()) {
+          const Json details = {{"deck", 0}, {"moduleId", hatch_id},
+                                {"rule", "/validation/checks/invalid_blueprint"}};
+          require(found->at("severity") == "error" &&
+                      found->at("details") == details,
+                  "Both errors retain the ordinary structural severity and identity");
+          auto prefixed = *found;
+          prefixed["path"] = dock_path;
+          expected_findings.push_back(std::move(prefixed));
+        }
+      }
+
+      auto expected_counts = port_policy_details();
+      expected_counts.update({{"airlockCount", 1},
+                              {"compatibleInterfaceCount", 1},
+                              {"exteriorOutwardCount", 1},
+                              {"sameDeckExteriorCount", 1},
+                              {"alignedAirlockCount", placement.aligned ? 1 : 0}});
+      for (bool structural : {false, true}) {
+        for (bool matching : {false, true}) {
+          DockOptions options;
+          options.structural = structural;
+          options.matchingAirlock = matching;
+          const auto report =
+              dock_at_port(station, visitor, configured, schema, options);
+          const auto &result = report.at("data");
+          const auto &checks = result.at("checks");
+          const bool pass = (!structural || placement.supported) &&
+                            (!matching || placement.aligned);
+          require(report.at("pass") == pass &&
+                      report.at("status") == (pass ? "PASS" : "FAIL") &&
+                      result.at("pending") == false &&
+                      checks.at("a").at("status") ==
+                          (!structural ? "DISABLED"
+                                       : placement.supported ? "PASS" : "FAIL") &&
+                      checks.at("b").at("status") == "PASS" &&
+                      checks.at("d").at("status") == "PASS" &&
+                      checks.at("c").at("status") ==
+                          (!matching ? "DISABLED"
+                                     : placement.aligned ? "PASS" : "FAIL") &&
+                      checks.at("c").at("details") == expected_counts &&
+                      has_issue(report, "dock_no_matching_airlock") ==
+                          (matching && !placement.aligned) &&
+                      !has_issue(report, "pending_F21"),
+                  "Structural support and exact alignment stay independent");
+          const auto &nested =
+              checks.at("a").at("details").at("structuralIssues");
+          for (const auto &finding : expected_findings) {
+            require(std::count(nested.begin(), nested.end(), finding) == 1 &&
+                        std::count(report.at("issues").begin(),
+                                   report.at("issues").end(), finding) ==
+                            (structural ? 1 : 0),
+                    "Matching never removes or duplicates an ordinary grid fault");
+          }
+          for (const auto *code : {"module_out_of_bounds", "missing_floor"})
+            require(has_issue(report, code, dock_path) ==
+                        (structural && !placement.supported),
+                    "Only the structural switch controls public grid errors");
+        }
+      }
+    }
+  });
   suite.run("complete rectangular port and airlock certify independent headings", [&] {
     auto data = active.data();
     dimensions(data, 4, 2, 2, 4);
