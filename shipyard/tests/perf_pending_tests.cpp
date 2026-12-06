@@ -976,77 +976,131 @@ int main() {
     });
   }
 
-  struct FractionalLoad {
-    const char *mass_input;
-    const char *unit_policy;
-    double unit_mass;
-    LoadFractions empty;
-    LoadFractions half;
-  };
-  for (const auto &load : {
-           FractionalLoad{"cargoMass", "cargoMassPerUnit", 0.0125,
-                          {.cargo = 0}, {.cargo = 0.5}},
-           FractionalLoad{"jumpFuelMass", "jumpFuelMassPerCharge", 0.125,
-                          {.jumpFuel = 0}, {.jumpFuel = 0.5}},
-       }) {
-    suite.run(std::string("F20 uses raw fractional ") + load.mass_input +
-                  " before rounding loaded mass", [&] {
-      // Wren has 20 cargo units and two jump charges. At full load either
-      // intermediate is 0.25 t, which alone rounds to zero at precision 0.
-      // The active loadedMass formula instead scales it to 2 t before rounding.
-      auto changed = active.data();
-      changed["numeric"]["precision"] = 0;
-      changed["performance"][load.unit_policy] = load.unit_mass;
-      changed["formulas"]["loadedMass"] =
-          Json::array({"mul", load.mass_input, 8});
-      changed["formulas"]["deltaV"] = 0;
-      const auto loaded = load_rules(canonical_json(changed), schema);
-      require(loaded.ok(), "Fractional load rules must load");
-      const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
-      const auto report = perf(source, *loaded.value, schema, load.empty);
+  suite.run("fractional jump fuel contributes before whole-unit loaded mass rounding", [&] {
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    changed["performance"]["jumpFuelMassPerCharge"] = 0.125;
+    changed["formulas"]["loadedMass"] = Json::array({"mul", 8, "jumpFuelMass"});
+    changed["formulas"]["deltaV"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Whole-unit precision and fractional fuel mass must load");
+    const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+    // Wren carries two charges. Even full fuel weighs less than half a ton;
+    // rounding that intermediate to whole tons would lose every positive
+    // loaded-mass value. Only the final loadedMass is rounded.
+    for (const auto fraction : {0.0, 0.5}) {
+      const auto report = perf(source, *loaded.value, schema, {.jumpFuel = fraction});
       require(report.at("pass") == true && !has_issue(report, "formula_error"),
-              "Zero current load remains inspectable with positive loaded masses");
-      const auto &data = report.at("data");
-      const auto &performance = data.at("performance");
-      require(performance == data.at("definition").at("derived").at("performance") &&
-                  performance.at("currentMass") == 0,
-              "The mirrored performance retains zero current mass");
-      for (const std::string name : {"current", "empty"}) {
+              "Zero and positive current loads must both retain the valid scenarios");
+      const auto &performance = report.at("data").at("performance");
+      require(performance.at("currentMass") == 2 * fraction &&
+                  performance.at("scenarios").at("current").at("jumpFuelMass") == 0.25 * fraction,
+              "Current mass is rounded only after evaluating the loaded-mass formula");
+      for (const auto *name : {"current", "empty", "half", "full"}) {
+        const auto scenario_fraction = std::string_view(name) == "current" ? fraction :
+            std::string_view(name) == "empty" ? 0.0 :
+            std::string_view(name) == "half" ? 0.5 : 1.0;
         const auto &scenario = performance.at("scenarios").at(name);
-        require(scenario.at("mass") == 0 && scenario.at(load.mass_input) == 0,
-                "The empty scenario has numeric zero mass and load");
-        const auto path = "/performance/scenarios/" + name;
-        output_unavailable(report, path + "/acceleration", "acceleration");
-        output_unavailable(report, path + "/range", "range");
+        const auto mass = 2 * scenario_fraction;
+        require(scenario.at("jumpFuelMass") == 0.25 * scenario_fraction &&
+                    scenario.at("mass") == mass,
+                "Each scenario preserves raw fractional fuel mass and final rounded mass");
+        const auto path = "/performance/scenarios/" + std::string(name);
+        if (mass == 0) {
+          output_unavailable(report, path + "/acceleration", "acceleration");
+          output_unavailable(report, path + "/range", "range");
+        } else {
+          require(scenario.at("acceleration") == 240 / mass &&
+                      scenario.at("range") == 100 / mass,
+                  "Positive rounded mass yields numeric acceleration and range");
+          require(std::none_of(report.at("issues").begin(), report.at("issues").end(),
+                              [&](const Json &entry) {
+                                return entry.at("code") == "stat_unavailable" &&
+                                    (entry.at("path") == path + "/acceleration" ||
+                                     entry.at("path") == path + "/range");
+                              }),
+                  "Computable metrics must not have F20 warnings");
+        }
       }
-      for (const std::string name : {"half", "full"}) {
-        const double mass = name == "half" ? 1 : 2;
-        const auto &scenario = performance.at("scenarios").at(name);
-        require(scenario.at(load.mass_input) == mass / 8 &&
-                    scenario.at("mass") == mass &&
-                    scenario.at("acceleration") == 240 / mass &&
-                    scenario.at("range") == 100 / mass,
-                "Positive scenarios retain the unrounded input and numeric stats");
-      }
+    }
+  });
 
-      // A zero divisor at a genuinely positive mass is not F20, even though
-      // zero mass also makes this rule undefined for an empty scenario.
-      changed["formulas"]["acceleration"] =
-          Json::array({"div", "thrust",
-                       Json::array({"mul", "mass",
-                                    Json::array({"sub", "mass", 1})})});
-      const auto invalid = load_rules(canonical_json(changed), schema);
-      require(invalid.ok(), "The composed divisor must reach F10 evaluation");
-      const auto &error_report = perf(source, *invalid.value, schema, load.half);
+  suite.run("zero mass per jump charge cannot supply a positive loaded mass witness", [&] {
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    changed["performance"]["jumpFuelMassPerCharge"] = 0;
+    changed["formulas"]["loadedMass"] = Json::array({"mul", 8, "jumpFuelMass"});
+    changed["formulas"]["deltaV"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "A zero mass per charge is a legal rule input");
+    const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+    for (const auto fraction : {0.0, 1.0}) {
+      const auto report = perf(source, *loaded.value, schema, {.jumpFuel = fraction});
       const auto &error = formula_error_at(
-          error_report, "/formulas/acceleration",
-          "/performance/scenarios/current/acceleration");
+          report, "/formulas/acceleration", "/performance/scenarios/current/acceleration");
       require(error.at("details").at("operator") == "div" &&
                   error.at("details").at("denominator") == 0 &&
-                  !has_issue(error_report, "stat_unavailable"),
-              "A zero divisor at one tonne is a strict formula error");
-    });
-  }
+                  !has_issue(report, "stat_unavailable"),
+              "An always-zero loaded-mass expression remains F10, even with charges loaded");
+    }
+  });
+
+  suite.run("F20 uses raw fractional cargo before rounding loaded mass", [&] {
+    // Wren has 20 cargo units. At full load the cargo mass
+    // is 0.25 t, which alone rounds to zero at precision 0.
+    // The active loadedMass formula instead scales it to 2 t before rounding.
+    auto changed = active.data();
+    changed["numeric"]["precision"] = 0;
+    changed["performance"]["cargoMassPerUnit"] = 0.0125;
+    changed["formulas"]["loadedMass"] =
+        Json::array({"mul", "cargoMass", 8});
+    changed["formulas"]["deltaV"] = 0;
+    const auto loaded = load_rules(canonical_json(changed), schema);
+    require(loaded.ok(), "Fractional load rules must load");
+    const auto source = read("fixtures/v3/apsis-wren-definition-v3.json");
+    const auto report = perf(source, *loaded.value, schema, LoadFractions{.cargo = 0});
+    require(report.at("pass") == true && !has_issue(report, "formula_error"),
+            "Zero current load remains inspectable with positive loaded masses");
+    const auto &data = report.at("data");
+    const auto &performance = data.at("performance");
+    require(performance == data.at("definition").at("derived").at("performance") &&
+                performance.at("currentMass") == 0,
+            "The mirrored performance retains zero current mass");
+    for (const std::string name : {"current", "empty"}) {
+      const auto &scenario = performance.at("scenarios").at(name);
+      require(scenario.at("mass") == 0 && scenario.at("cargoMass") == 0,
+              "The empty scenario has numeric zero mass and load");
+      const auto path = "/performance/scenarios/" + name;
+      output_unavailable(report, path + "/acceleration", "acceleration");
+      output_unavailable(report, path + "/range", "range");
+    }
+    for (const std::string name : {"half", "full"}) {
+      const double mass = name == "half" ? 1 : 2;
+      const auto &scenario = performance.at("scenarios").at(name);
+      require(scenario.at("cargoMass") == mass / 8 &&
+                  scenario.at("mass") == mass &&
+                  scenario.at("acceleration") == 240 / mass &&
+                  scenario.at("range") == 100 / mass,
+              "Positive scenarios retain the unrounded input and numeric stats");
+    }
+
+    // A zero divisor at a genuinely positive mass is not F20, even though
+    // zero mass also makes this rule undefined for an empty scenario.
+    changed["formulas"]["acceleration"] =
+        Json::array({"div", "thrust",
+                     Json::array({"mul", "mass",
+                                  Json::array({"sub", "mass", 1})})});
+    const auto invalid = load_rules(canonical_json(changed), schema);
+    require(invalid.ok(), "The composed divisor must reach F10 evaluation");
+    const auto error_report = perf(source, *invalid.value, schema, LoadFractions{.cargo = 0.5});
+    const auto &error = formula_error_at(
+        error_report, "/formulas/acceleration",
+        "/performance/scenarios/current/acceleration");
+    require(error.at("details").at("operator") == "div" &&
+                error.at("details").at("denominator") == 0 &&
+                !has_issue(error_report, "stat_unavailable"),
+            "A zero divisor at one tonne is a strict formula error");
+  });
 
   suite.run("F20 considers carried load across parent scenarios", [&] {
     // The child (no carried craft) has zero dry mass and one tonne loaded
