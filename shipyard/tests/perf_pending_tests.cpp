@@ -248,6 +248,79 @@ int main() {
                    *reversed.value, schema), false);
   });
 
+  // With these rules a fitted compact engine (0.001 t/s) gives exhaust
+  // velocity 1000, the largest attainable value. Check the same expression
+  // on a real powered craft and on designs with no fitted engine.
+  struct ExhaustCase {
+    const char *name;
+    Json divisor;
+    double skiff_delta;
+  };
+  for (const auto &test : {
+           ExhaustCase{"positive reciprocal", "exhaustVelocity", 0.001},
+           ExhaustCase{"just inside the stock upper bound",
+                       Json::array({"max", 0, Json::array({"sub", "exhaustVelocity", 999})}),
+                       1},
+           ExhaustCase{"at the stock upper bound",
+                       Json::array({"max", 0, Json::array({"sub", "exhaustVelocity", 1000})}),
+                       0},
+           ExhaustCase{"identically zero dependent divisor",
+                       Json::array({"mul", "exhaustVelocity", 0}), 0},
+       }) {
+    suite.run(std::string("deltaV exhaust dependency: ") + test.name, [&] {
+      auto changed = active.data();
+      changed["formulas"]["exhaustVelocity"] = Json::array({"div", 1, "burnRate"});
+      changed["formulas"]["deltaV"] = Json::array({"div", 1, test.divisor});
+      const auto loaded = load_rules(canonical_json(changed), schema);
+      require(loaded.ok(), "The dependency expressions must load as real rules");
+      constexpr auto output = "/performance/sublight/deltaV";
+
+      const auto skiff = perf(read("fixtures/v3/apsis-skiff-definition-v3.json"),
+                              *loaded.value, schema);
+      if (test.skiff_delta > 0) {
+        require(skiff.at("pass") == true, "Skiff must compute the valid expression");
+        const auto &sublight = skiff.at("data").at("performance").at("sublight");
+        require(numerically_equal(sublight.at("burnRate").get<double>(), 0.001,
+                                  *loaded.value) &&
+                    numerically_equal(sublight.at("exhaustVelocity").get<double>(), 1000,
+                                      *loaded.value) &&
+                    numerically_equal(sublight.at("deltaV").get<double>(), test.skiff_delta,
+                                      *loaded.value) &&
+                    !has_issue(skiff, "stat_unavailable"),
+                "The powered control must return the actual numeric results");
+      } else {
+        const auto &error = formula_error_at(skiff, "/formulas/deltaV", output);
+        require(error.at("details").at("denominator") == 0,
+                "The powered control must expose the zero divisor");
+      }
+
+      for (const auto &source : {
+               canonical_json(blank_blueprint(*loaded.value)),
+               read("fixtures/v3/apsis-wayfarer-anchorage-definition-v3.json")}) {
+        const auto report = perf(source, *loaded.value, schema);
+        if (test.skiff_delta > 0) {
+          require(!has_issue(report, "formula_error"),
+                  "The missing engine must not reject a formula computable on Skiff");
+          output_unavailable(report, "/performance/sublight/exhaustVelocity", "exhaustVelocity");
+          output_unavailable(report, output, "deltaV");
+          const auto &evaluations =
+              unavailable_at(report, output).at("details").at("evaluations");
+          require(evaluations.size() == 1 &&
+                      evaluations[0].at("dependency") == "exhaustVelocity",
+                  "The unavailable dependent stat must identify the missing exhaust velocity");
+        } else {
+          formula_error_at(report, "/formulas/deltaV", output);
+          require(std::none_of(report.at("issues").begin(), report.at("issues").end(),
+                              [&](const Json &entry) {
+                                return entry.at("code") == "stat_unavailable" &&
+                                       entry.at("path") == output;
+                              }),
+                  "A universally zero divisor must remain F10, even without an engine");
+        }
+      }
+    });
+  }
+
   for (const auto *op : {"add", "mul"}) {
     suite.run(std::string("Wayfarer rejects overflow in deltaV ") + op +
                   " before unavailable exhaust velocity", [&] {
