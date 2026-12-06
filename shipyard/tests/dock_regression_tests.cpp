@@ -110,6 +110,85 @@ int main() {
                    "/host/blueprint/decks/0/modules/3");
   });
 
+  suite.run("port alignment requires the actual selected deck and module ID", [&] {
+    auto station = orthogonal_station();
+    auto ship = aligned_visitor();
+    const auto add_upper_deck = [](Json &design, std::string_view part,
+                                   int rotation) {
+      add_module(design, "ladder", 8, 10);
+      auto upper = blank();
+      upper["nextId"] = design.at("nextId");
+      fill_rectangle(upper, 6, 10, 3, 2);
+      add_module(upper, "ladder", 8, 10);
+      const auto id = add_module(upper, part, 6, 11, rotation);
+      design["nextId"] = upper.at("nextId");
+      design["decks"].push_back(std::move(upper["decks"][0]));
+      return id;
+    };
+    const auto lower_port = station.at("decks")
+                                .at(0)
+                                .at("modules")
+                                .back()
+                                .at("id")
+                                .get<std::uint64_t>();
+    const auto upper_port = add_upper_deck(station, "dockingPort", 0);
+    add_upper_deck(ship, "airlock", 1);
+
+    // Both ports have the same centre, and both visitor decks have a real
+    // qualifying airlock. Swapping only the selector's deck and module ID
+    // must neither select the port on the requested deck nor silently switch
+    // to the deck on which the supplied ID actually occurs.
+    auto data = orthogonal_rules(active, schema).data();
+    for (const auto *severity : {"error", "warning"}) {
+      data["validation"]["checks"]["docking"]["severity"] = severity;
+      const auto configured = load_rules(data.dump(), schema);
+      require(configured.ok(), "The active docking severity must load");
+      const auto &rules = *configured.value;
+      require(validate(station.dump(), rules, schema).at("pass") == true &&
+                  validate(ship.dump(), rules, schema).at("pass") == true,
+              "Both complete two-deck designs are structurally valid");
+      for (const auto deck : {std::size_t{0}, std::size_t{1}}) {
+        const auto correct_id = deck == 0 ? lower_port : upper_port;
+        const auto wrong_id = deck == 0 ? upper_port : lower_port;
+        const auto correct =
+            dock(station.dump(), deck, correct_id, ship.dump(), rules, schema);
+        const auto &result = correct.at("data");
+        const auto &matching = result.at("checks").at("c");
+        require(correct.at("pass") == true && result.at("pending") == false &&
+                    result.at("target").at("deck") == deck &&
+                    result.at("target").at("moduleId") == correct_id &&
+                    matching.at("status") == "PASS" &&
+                    matching.at("details").at("airlockCount") == 2 &&
+                    matching.at("details").at("sameDeckExteriorCount") == 1 &&
+                    matching.at("details").at("alignedAirlockCount") == 1,
+                "Each real target has precisely one aligned same-deck candidate");
+
+        DockOptions disabled;
+        disabled.structural = false;
+        disabled.portReachability = false;
+        disabled.matchingAirlock = false;
+        disabled.approachClearance = false;
+        for (const auto &options : {DockOptions{}, disabled}) {
+          const auto rejected = dock(station.dump(), deck, wrong_id,
+                                     ship.dump(), rules, schema, options);
+          rejected_early(rejected, "invalid_docking_target", "/target");
+          const auto &issues = rejected.at("issues");
+          require(std::count_if(issues.begin(), issues.end(),
+                                [&](const Json &item) {
+                                  return item.at("code") ==
+                                             "invalid_docking_target" &&
+                                         item.at("path") == "/target" &&
+                                         item.at("severity") == severity;
+                                }) == 1 &&
+                      !has_issue(rejected, "dock_no_matching_airlock") &&
+                      !has_issue(rejected, "pending_F21"),
+                  "Invalid target identity rejects before alignment, even with "
+                  "warning severity or every F18 check disabled");
+        }
+      }
+    }
+  });
+
   suite.run("K12 exactly two visitor decks fit the hangar deck cap", [&] {
     auto ship = skiff.at("blueprint");
     const auto ladder_id = add_module(ship, "ladder", 13, 10);
