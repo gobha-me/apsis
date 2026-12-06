@@ -579,6 +579,125 @@ int main() {
     upper_floors["7,10"] = true;
     check(visitor, relaxed, false, false); // Immediately outward face blocked.
   });
+  suite.run("upper port geometry cannot replace a paired crew ladder", [&] {
+    auto station = orthogonal_station();
+    auto visitor = aligned_visitor();
+    const auto add_upper_deck = [](Json &design, bool is_station) {
+      add_module(design, "ladder", 8, 10);
+      auto upper = blank();
+      upper["nextId"] = design.at("nextId");
+      fill_rectangle(upper, 6, 10, 3, 2);
+      add_module(upper, "ladder", 8, 10);
+      const auto id = is_station ? add_module(upper, "dockingPort", 6, 11)
+                                 : add_module(upper, "airlock", 6, 11, 1);
+      design["nextId"] = upper.at("nextId");
+      design["decks"].push_back(std::move(upper["decks"][0]));
+      return id;
+    };
+    const auto port_id = add_upper_deck(station, true);
+    const auto hatch_id = add_upper_deck(visitor, false);
+
+    // The lower hatch is a usable spare, but only the coincident upper
+    // hatch matches this port. Its crew route depends on the paired ladder.
+    const auto baseline =
+        dock(station.dump(), 1, port_id, visitor.dump(), orthogonal, schema);
+    auto expected = port_policy_details();
+    expected.update({{"airlockCount", 2}, {"compatibleInterfaceCount", 2},
+                     {"exteriorOutwardCount", 2}, {"sameDeckExteriorCount", 1},
+                     {"alignedAirlockCount", 1}});
+    const auto &baseline_checks = baseline.at("data").at("checks");
+    require(baseline.at("pass") == true &&
+                baseline_checks.at("c").at("details") == expected,
+            "Paired ladders give the aligned upper hatch a real crew route");
+
+    // Move just the upper ladder one row; floor support, docking geometry,
+    // outward faces and the host's own crew route remain unchanged.
+    visitor["decks"][1]["modules"][0]["y"] = 11;
+    auto data = orthogonal.data();
+    auto &rule_checks = data["validation"]["checks"];
+    rule_checks["unpaired_ladder"]["severity"] = "warning";
+    rule_checks["disconnected_hull"]["severity"] = "warning";
+
+    for (bool access_error : {true, false}) {
+      const auto *severity = access_error ? "error" : "warning";
+      rule_checks["unreachable_component"]["severity"] = severity;
+      const auto configured = changed_rules(data, schema);
+      const auto ordinary = validate(visitor.dump(), configured, schema);
+      require(ordinary.at("pass") == !access_error,
+              "Broken ladder access has the active structural severity");
+      const auto &ordinary_issues = ordinary.at("issues");
+      const auto verify = [&](std::string_view code, std::string_view path,
+                              std::string_view level, const Json &details) {
+        const auto matches = [&](const Json &item) {
+          return item.at("code") == code && item.at("path") == path;
+        };
+        const auto found = std::find_if(ordinary_issues.begin(),
+                                        ordinary_issues.end(), matches);
+        require(found != ordinary_issues.end() &&
+                    std::count_if(ordinary_issues.begin(),
+                                  ordinary_issues.end(), matches) == 1 &&
+                    found->at("severity") == level &&
+                    found->at("details") == details,
+                "Ordinary crew diagnostic retains its identity and rule");
+      };
+      verify("unreachable_component", "/blueprint/decks/1/modules/1",
+             severity, {{"deck", 1}, {"moduleId", hatch_id},
+                        {"rule", "/validation/checks/unreachable_component"}});
+      verify("disconnected_hull", "/blueprint/decks/1/floors", "warning",
+             {{"deck", 1}, {"components", 1}, {"isolatedCells", 6},
+              {"rule", "/validation/checks/disconnected_hull"}});
+      const auto crew_finding = [](const Json &item) {
+        return item.at("code") == "unpaired_ladder" ||
+               item.at("code") == "disconnected_hull" ||
+               item.at("code") == "unreachable_component";
+      };
+      Json expected_issues = Json::array();
+      for (auto item : ordinary_issues) {
+        if (crew_finding(item)) {
+          item["path"] = "/visitor" + item.at("path").get<std::string>();
+          expected_issues.push_back(std::move(item));
+        }
+      }
+      require(expected_issues.size() == 5,
+              "Two unpaired ladders, isolated floors and two unreachable "
+              "upper modules are the only ordinary faults");
+
+      for (bool matching : {true, false}) {
+        DockOptions options;
+        options.matchingAirlock = matching;
+        const auto report = dock(station.dump(), 1, port_id, visitor.dump(),
+                                 configured, schema, options);
+        const auto &result = report.at("data");
+        const auto &checks = result.at("checks");
+        require(report.at("pass") == !access_error &&
+                    result.at("pending") == false &&
+                    checks.at("a").at("status") ==
+                        (access_error ? "FAIL" : "PASS") &&
+                    checks.at("b") == baseline_checks.at("b") &&
+                    checks.at("d") == baseline_checks.at("d") &&
+                    checks.at("c").at("status") ==
+                        (matching ? "PASS" : "DISABLED") &&
+                    checks.at("c").at("details") == expected,
+                "A broken visitor ladder cannot change the resolved geometric "
+                "match or the independent host checks");
+        Json public_crew_issues = Json::array();
+        for (const auto &item : report.at("issues"))
+          if (crew_finding(item))
+            public_crew_issues.push_back(item);
+        require(public_crew_issues == expected_issues &&
+                    checks.at("a").at("details").at("structuralIssues") ==
+                        expected_issues &&
+                    !has_issue(report, "dock_no_matching_airlock") &&
+                    !has_issue(report, "pending_F21"),
+                "Matching neither removes nor duplicates ordinary upper-deck "
+                "access, ladder and hull findings");
+      }
+    }
+    visitor["decks"][1]["modules"][0]["y"] = 10;
+    require(dock(station.dump(), 1, port_id, visitor.dump(), orthogonal,
+                 schema) == baseline,
+            "Repairing only the ladder restores the original docking result");
+  });
   suite.run("ports use the last allowed deck without a hangar deck cap", [&] {
     const auto max_decks =
         orthogonal.data().at("limits").at("maxDecks").get<std::size_t>();
