@@ -140,6 +140,17 @@ struct Calculator {
         return {0, std::min(repeated_sum(maximum, count), std::numeric_limits<double>::max())};
     }
 
+    std::optional<FormulaRange> positive_burn_range() const {
+        // Contributions are nonnegative. Any positive total is at least the
+        // smallest positive catalog contribution, even for mixed engines.
+        auto minimum = std::numeric_limits<double>::infinity();
+        for (const auto& part : rules.at("parts")) {
+            const auto rate = part.value("burnRate", 0.0);
+            if (rate > 0) minimum = std::min(minimum, rate);
+        }
+        return FormulaRange::finite(minimum, part_total_range("burnRate").upper);
+    }
+
     std::optional<FormulaRange> rounded_range(std::string_view name, const FormulaRanges& inputs) const {
         const auto range = bound_formula(rules.at("formulas").at(name), inputs);
         if (!range) return std::nullopt;
@@ -235,7 +246,9 @@ struct Calculator {
         auto ranges = point_ranges(variables);
         const auto input = unavailable_input(name);
         if (needs_design_input && input == "burnRate") {
-            ranges.at("burnRate") = part_total_range("burnRate");
+            const auto burn = positive_burn_range();
+            if (!burn) return false;
+            ranges.at("burnRate") = *burn;
         } else if (needs_design_input && name == "deltaV") {
             const auto start = ranges.at("startMass").upper;
             if (start == 0) {
@@ -258,13 +271,7 @@ struct Calculator {
             // The dependency is unavailable because its current burn rate is
             // zero. Bound its computable design domain instead: a positive
             // total cannot be smaller than the least positive catalog rate.
-            const auto burn = part_total_range("burnRate");
-            auto minimum_burn = std::numeric_limits<double>::infinity();
-            for (const auto& part : rules.at("parts")) {
-                const auto rate = part.value("burnRate", 0.0);
-                if (rate > 0) minimum_burn = std::min(minimum_burn, rate);
-            }
-            const auto positive_burn = FormulaRange::finite(minimum_burn, burn.upper);
+            const auto positive_burn = positive_burn_range();
             if (!positive_burn) return false;
             const auto exhaust = bound_formula(rules.at("formulas").at("exhaustVelocity"),
                 {{"thrust", part_total_range("thrustKN")}, {"burnRate", *positive_burn}});
