@@ -926,8 +926,13 @@ int main() {
     }
   });
   suite.run("a visitor cargo airlock facing a hold does not qualify for F21", [&] {
+    const auto configured = orthogonal_rules(active, schema);
     auto host = station();
-    host["decks"][0]["modules"].back()["interface"] = "cargo";
+    auto &port = host["decks"][0]["modules"].back();
+    port["interface"] = "cargo";
+    port["x"] = 2;
+    port["y"] = 6;
+    port["r"] = 1;
     auto ship = volume(3, 7, 6, hold(1, 2, 3, 5, 3, 5));
     ship["buildType"] = "ship";
     add_module(ship, "microEngine", 9, 10);
@@ -940,27 +945,37 @@ int main() {
       floors.erase(std::to_string(x) + ",5");
     accepted(ship, active, schema);
 
-    const auto exterior = dock_at_port(host, ship, active, schema);
+    const auto exterior = dock_at_port(host, ship, configured, schema);
     const auto &exterior_check = exterior.at("data").at("checks").at("c");
-    require(exterior_check.at("status") == "PENDING" && exterior.at("data").at("pending") == true &&
-                exterior_check.at("details") == Json{{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
-                                                     {"exteriorOutwardCount", 1}} &&
-                has_issue(exterior, "pending_F21", "/visitor/blueprint/decks"),
-            "With the airlock deck outside the hold span, the cargo airlock is an F21 candidate");
+    const auto &exterior_details = exterior_check.at("details");
+    require(exterior.at("pass") == true && exterior_check.at("status") == "PASS" &&
+                exterior.at("data").at("pending") == false &&
+                exterior_details.at("airlockCount") == 1 &&
+                exterior_details.at("compatibleInterfaceCount") == 1 &&
+                exterior_details.at("exteriorOutwardCount") == 1 &&
+                exterior_details.at("sameDeckExteriorCount") == 1 &&
+                exterior_details.at("alignedAirlockCount") == 1 &&
+                !has_issue(exterior, "pending_F21"),
+            "Outside the hold span the cargo airlock satisfies resolved F03/F21 alignment");
 
     ship["holds"][0]["firstDeck"] = 0;
     DockOptions options;
     options.structural = false;
-    const auto interior = dock_at_port(host, ship, active, schema, options);
+    const auto interior = dock_at_port(host, ship, configured, schema, options);
     const auto &interior_check = interior.at("data").at("checks").at("c");
     require(interior.at("pass") == false && interior_check.at("status") == "FAIL" &&
                 interior.at("data").at("pending") == false &&
-                interior_check.at("details") == Json{{"airlockCount", 1}, {"compatibleInterfaceCount", 1},
-                                                     {"exteriorOutwardCount", 0}} &&
+                interior_check.at("details").at("airlockCount") == 1 &&
+                interior_check.at("details").at("compatibleInterfaceCount") == 1 &&
+                interior_check.at("details").at("exteriorOutwardCount") == 0 &&
+                interior_check.at("details").at("sameDeckExteriorCount") == 0 &&
+                interior_check.at("details").at("alignedAirlockCount") == 0 &&
                 !has_issue(interior, "pending_F21"),
             "Extending the span to the airlock deck keeps the interface match but removes the exterior candidate");
     const auto &unmatched = finding(interior, "dock_no_matching_airlock", "/visitor/blueprint/decks");
-    require(unmatched.at("details") == Json{{"check", "c"}, {"interface", "cargo"}},
+    require(unmatched.at("details").at("check") == "c" &&
+                unmatched.at("details").at("interface") == "cargo" &&
+                unmatched.at("details").at("maximumDistanceCells") == 1,
             "The failed check identifies the required cargo interface");
   });
   suite.run("carried hold volume uses each exact envelope edge independently of material", [&] {

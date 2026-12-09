@@ -32,6 +32,13 @@ must load; 65 levels must fail with a readable `invalid_formula` issue at
 The ordinary suites still check parser depth boundaries, import resource guards,
 carried-craft depth, formula operand bounds, and malformed formula rejection.
 
+## Grapheme names
+
+`shipyard-grapheme_names` exercises blueprint import and active rules through the
+public APIs. It covers the 80/81 cluster boundary, composed and decomposed text,
+emoji and regional-indicator sequences, Indic and Hangul cases, active caps, and
+preservation of the original UTF-8 bytes.
+
 ## Performance
 
 `shipyard-perf` imports the five canonical v3 definitions normally, then evaluates
@@ -95,21 +102,29 @@ Blank ship and station imports succeed with `pending_F20`. Structural
 validation may still report missing required systems. Wayfarer structurally
 passes with that warning. Excluded performance values are absent.
 
-Ports admit compatible candidates from Wren (20×34 m) and a structurally valid
-visitor wider than the former v3 cap without a size-envelope failure. Multiple
-compatible exterior airlocks are counted without selecting one. These cases
-remain `PENDING` under check (c), with `pending_F21`, `data.pending=true`, and
-overall FAIL while alignment awaits F21. Hangar tests cover unrotated and swapped
-cardinal fits, exact dimension boundaries, rejection of oblique-only fits, and
-the active visitor deck limit.
+`shipyard-alignment` checks same-deck candidates with coincident centres, exactly
+one cell of displacement along either axis, larger axial offsets, half-cell
+diagonals at the Manhattan limit, and rotated footprints. It checks the
+port-only, single-axis policy in the shipped rules, check (c), and failure
+details. The schema rejects altered values and incomplete policy blocks.
+Omitting the entire block preserves the same geometry and diagnostics for older
+v4 snapshots. Compatible exterior airlocks are counted without selecting one.
+The stock 2×2 port and 1×1 airlock have different centre parity on both axes.
+Positive controls load test-only footprints through the public rules schema. A
+structurally valid 52 m visitor with an aligned airlock verifies that ports have
+no size envelope.
+
+Hangar candidates retain `pending_F21` under check (c). Separate hangar size tests
+cover unrotated and swapped cardinal fits, exact dimension boundaries, rejection
+of oblique-only fits, and the active visitor deck limit.
 
 ## Per-check fault coverage
 
 These public API tests author concrete faults in real blueprints and assert the
 responsible issue or measured check. The table maps the review mutants to those
 faults; no mutation-run score is claimed. Positive controls establish that the
-baseline reaches the intended check. Each fixture uses the installed schemas,
-rules, catalogue footprints, and library implementation.
+baseline reaches the intended check. The fixtures use the real schemas, rules
+loader, catalogue, and library implementation.
 
 | Reviewed fault | Authored input | Required public result | Suite |
 | --- | --- | --- | --- |

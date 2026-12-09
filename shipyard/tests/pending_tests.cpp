@@ -1,6 +1,4 @@
-#include "test_support.hpp"
-
-#include <apsis/shipyard/validator.hpp>
+#include "dock_test_support.hpp"
 
 #include <set>
 #include <vector>
@@ -89,27 +87,35 @@ void pending_f20(const Json &report, bool zero_mass) {
             "Pending F20 must not become a formula rejection");
 }
 
-void port_pending(const Json &report) {
+void port_alignment_rejected(const Json &report) {
   require(report.at("status") == "FAIL" && report.at("pass") == false &&
-              report.at("data").at("pending") == true,
-          "A compatible port remains uncertified until F21 is answered");
+              report.at("data").at("pending") == false,
+          "Canonical visitor deck0 cannot align with the selected host deck1");
   const auto &checks = report.at("data").at("checks");
   for (const auto *check : {"a", "b", "d"})
     require(checks.at(check).at("enabled") == true &&
                 checks.at(check).at("status") == "PASS",
-            "Settled structural, reachability and approach checks must pass: " +
+            "Structural, reachability and approach checks still pass: " +
                 std::string(check));
   require(checks.at("c").at("enabled") == true &&
-              checks.at("c").at("status") == "PENDING",
-          "A compatible candidate does not certify an F21 alignment");
-  const auto &issue = find_issue(report, "pending_F21");
-  require(issue.at("severity") == "warning" &&
-              issue.at("details").at("finding") == "F21" &&
-              issue.at("details").at("check") == "c",
-          "Alignment needs a structured pending F21 report");
+              checks.at("c").at("status") == "FAIL" &&
+              checks.at("c").at("details").at("sameDeckExteriorCount") == 0 &&
+              checks.at("c").at("details").at("alignedAirlockCount") == 0,
+          "Wrong-deck compatible candidates fail decided alignment");
+  const auto &issue = find_issue(report, "dock_no_matching_airlock");
+  require(issue.at("severity") == "error" &&
+              issue.at("path") == "/visitor/blueprint/decks" &&
+              issue.at("details").at("check") == "c" &&
+              issue.at("details").at("targetKind") == "port" &&
+              issue.at("details").at("sameDeck") == true &&
+              issue.at("details").at("singleAxis") == true &&
+              issue.at("details").at("distanceMetric") == "manhattan" &&
+              !has_issue(report, "pending_F21"),
+          "Alignment failure retains a precise resolved diagnostic");
   for (const auto &item : report.at("issues"))
-    require(item.at("severity") != "error",
-            "Port candidate has no settled fault");
+    require(item.at("severity") != "error" ||
+                item.at("code") == "dock_no_matching_airlock",
+            "The wrong-deck alignment is the only settled fault");
   require(!report.at("data").contains("hangar") &&
               report.at("data").at("target").size() == 4,
           "Port data must not acquire hangar size limits");
@@ -265,16 +271,140 @@ int main() {
       });
 
   suite.run(
-      "20 by 34 metre Wren has no port size envelope and awaits F21", [&] {
+      "resolved port alignment preserves independent F20 import advisories",
+      [&] {
+        // Permit an engine-less visitor so both otherwise valid participants
+        // produce F20 findings, rather than only the station producing one.
+        auto data = dock_test::orthogonal_rules(active, schema).data();
+        data["validation"]["requiredSystems"]["ship"] =
+            Json::array({"bridge", "reactor", "lifeSupport"});
+        const auto loaded = load_rules(data.dump(), schema);
+        require(loaded.ok(), "Rules permitting an engine-less ship must load");
+        const auto &configured = *loaded.value;
+        const auto station = dock_test::orthogonal_station();
+        auto visitor = dock_test::aligned_visitor();
+        visitor["decks"][0]["modules"].erase(
+            visitor["decks"][0]["modules"].end() - 1); // Remove the engine.
+
+        for (int y : {10, 13}) {
+          // The port is at (6,11). Both hatch placements face clear exterior
+          // space, but only y=10 is within one cell of the port centre.
+          visitor["decks"][0]["modules"][3]["y"] = y;
+          const bool aligned = y == 10;
+          const auto checked_host = validate(station.dump(), configured, schema);
+          const auto checked_visitor = validate(visitor.dump(), configured, schema);
+          Json expected = Json::array();
+          for (const auto *participant : {&checked_host, &checked_visitor}) {
+            require(participant->at("pass") == true,
+                    "Unrelated formula exclusions cannot mask structural validity");
+            pending_f20(*participant, false);
+            no_excluded_values(
+                participant->at("data").at("definition").at("derived"));
+            for (const auto *code : {"pending_F20", "pending_performance"}) {
+              auto item = find_issue(*participant, code);
+              require(item.at("severity") == "warning",
+                      "Import advisories are nonblocking");
+              item["path"] =
+                  std::string(participant == &checked_host ? "/host" : "/visitor") +
+                  item.at("path").get<std::string>();
+              expected.push_back(std::move(item));
+            }
+          }
+
+          for (bool matching : {true, false}) {
+            DockOptions options;
+            options.matchingAirlock = matching;
+            const auto report = dock_test::dock_at_port(
+                station, visitor, configured, schema, options);
+            const bool pass = aligned || !matching;
+            const auto &checks = report.at("data").at("checks");
+            require(report.at("pass") == pass &&
+                        report.at("status") == (pass ? "PASS" : "FAIL") &&
+                        report.at("data").at("pending") == false &&
+                        !has_issue(report, "pending_F21"),
+                    "Resolved port certification depends on matching, not F20");
+            for (const auto *check : {"a", "b", "d"})
+              require(checks.at(check).at("status") == "PASS",
+                      "Other docking checks are independently satisfied");
+            require(checks.at("c").at("status") ==
+                            (!matching ? "DISABLED" : aligned ? "PASS" : "FAIL") &&
+                        checks.at("c").at("details").at("alignedAirlockCount") ==
+                            (aligned ? 1 : 0) &&
+                        has_issue(report, "dock_no_matching_airlock") == !pass,
+                    "Matching alone controls the resolved alignment failure");
+            const auto &issues = report.at("issues");
+            require(issues.size() == expected.size() + (pass ? 0U : 1U),
+                    "Only the alignment failure may add to the import advisories");
+            for (const auto &item : expected)
+              require(std::count(issues.begin(), issues.end(), item) == 1,
+                      "Both participants retain their own complete, prefixed "
+                      "F20 and performance advisories");
+          }
+        }
+      });
+
+  suite.run("aligned port accepts an empty hold list and preserves import checks", [&] {
+    const auto configured = dock_test::orthogonal_rules(active, schema);
+    const auto station = dock_test::orthogonal_station();
+    const auto visitor = dock_test::aligned_visitor();
+    require(dock_test::dock_at_port(station, visitor, configured, schema)
+                    .at("pass") == true,
+            "The unmodified designs certify at an exactly one-cell offset");
+
+    DockOptions disabled;
+    disabled.structural = false;
+    disabled.portReachability = false;
+    disabled.matchingAirlock = false;
+    disabled.approachClearance = false;
+    for (const auto &options : {DockOptions{}, disabled}) {
+      for (bool host_request : {true, false}) {
+        auto host_input = station;
+        auto visitor_input = visitor;
+        (host_request ? host_input : visitor_input)["holds"] = Json::array();
+        const auto report = dock_test::dock_at_port(host_input, visitor_input,
+                                                    configured, schema, options);
+        require(report.at("pass") == true && report.at("data").is_object() &&
+                    !has_issue(report, "pending_F11") && !has_issue(report, "pending_F17"),
+                "An empty hold list leaves the aligned port certifiable");
+        (host_request ? host_input : visitor_input)["holds"].push_back(Json::object());
+        const auto malformed = dock_test::dock_at_port(host_input, visitor_input,
+                                                       configured, schema, options);
+        require(malformed.at("pass") == false && malformed.at("data").is_null() &&
+                    has_issue(malformed, "schema_error"),
+                "A malformed hold remains an import rejection with all switches disabled");
+      }
+
+      // A schema-invalid coordinate takes precedence even when the same
+      // incoming visitor specifies a hold list. Disabling (c) cannot
+      // turn either import rejection into an alignment result.
+      auto invalid = visitor;
+      invalid["holds"] = Json::array();
+      invalid["decks"][0]["modules"][3]["y"] = 10.5;
+      const auto rejected = dock_test::dock_at_port(
+          station, invalid, configured, schema, options);
+      require(rejected.at("pass") == false &&
+                  rejected.at("data").is_null() &&
+                  dock_test::has_issue(rejected, "schema_error",
+                                       "/visitor/decks/0/modules/3/y") &&
+                  !has_issue(rejected, "pending_F11") &&
+                  !has_issue(rejected, "pending_F17") &&
+                  !has_issue(rejected, "pending_F21") &&
+                  !has_issue(rejected, "dock_no_matching_airlock"),
+              "Schema rejection must precede both hold and alignment evaluation");
+    }
+  });
+
+  suite.run(
+      "20 by 34 metre Wren has no port envelope and fails wrong-deck alignment", [&] {
         require(
             wren.at("derived").at("widthM") == 20 &&
                 wren.at("derived").at("lengthM") == 34,
             "The owner-specified visitor must really measure 20 by 34 metres");
-        port_pending(dock(host.dump(), 1, 14, wren.dump(), active, schema));
+        port_alignment_rejected(dock(host.dump(), 1, 14, wren.dump(), active, schema));
       });
 
   suite.run(
-      "visitor wider than the former port cap still only awaits F21", [&] {
+      "visitor wider than the former port cap fails only wrong-deck alignment", [&] {
         auto wide = wren.at("blueprint");
         for (int x = 0; x < 26; ++x)
           wide["decks"][0]["floors"][std::to_string(x) + ",10"] = true;
@@ -293,7 +423,7 @@ int main() {
                 52 > part.at("docking").at("maxWidthM").get<double>();
         require(beyond_old_cap,
                 "This visitor must exceed the actual historical port cap");
-        port_pending(dock(host.dump(), 1, 14, wide.dump(), active, schema));
+        port_alignment_rejected(dock(host.dump(), 1, 14, wide.dump(), active, schema));
       });
 
   suite.run(
@@ -306,10 +436,18 @@ int main() {
         visitor["nextId"] = 14;
         const auto report =
             dock(host.dump(), 1, 14, visitor.dump(), active, schema);
-        port_pending(report);
+        port_alignment_rejected(report);
         const Json counts = {{"airlockCount", 2},
                              {"compatibleInterfaceCount", 2},
-                             {"exteriorOutwardCount", 2}};
+                             {"exteriorOutwardCount", 2},
+                             {"sameDeckExteriorCount", 0},
+                             {"alignedAirlockCount", 0},
+                             {"targetKind", "port"},
+                             {"sameDeck", true},
+                             {"singleAxis", true},
+                             {"distanceMetric", "manhattan"},
+                             {"referencePoint", "centres"},
+                             {"maximumDistanceCells", 1}};
         require(report.at("data").at("checks").at("c").at("details") == counts,
                 "The airlock check reports all candidates, with no chosen ID "
                 "or guessed alignment");
@@ -372,16 +510,23 @@ int main() {
         const auto report =
             dock(host.dump(), 1, 15, visitor.dump(), rotation_rules, schema);
         const auto &issue = find_issue(report, "dock_hangar_deck_limit");
-        const auto &hangar = report.at("data").at("hangar");
+        const auto &data = report.at("data");
+        const auto &hangar = data.at("hangar");
         require(
             report.at("pass") == false && issue.at("severity") == "error" &&
                 issue.at("details").at("actual") == 3 &&
                 issue.at("details").at("maximum") == hangar.at("maxDecks") &&
-                hangar.at("deckCountFits") == false &&
-                hangar.at("widthLengthFit") == true &&
-                !has_issue(report, "pending_F19") &&
-                has_issue(report, "pending_F21"),
-            "Deck cap remains blocking with decided F19 and independent pending F21");
+                hangar.at("deckCountFits") == false,
+            "Three connected visitor decks exceed the active hangar deck cap");
+        require(hangar.at("widthLengthFit") == true &&
+                    !has_issue(report, "pending_F19"),
+                "Enforcing the deck count preserves the decided cardinal fit");
+        const auto &alignment = data.at("checks").at("c");
+        require(alignment.at("enabled") == true &&
+                    alignment.at("status") == "PENDING" &&
+                    alignment.at("details").at("exteriorOutwardCount") == 1 &&
+                    has_issue(report, "pending_F21"),
+                "The eligible hangar airlock still awaits the F21 convention");
       });
 
   return suite.finish();

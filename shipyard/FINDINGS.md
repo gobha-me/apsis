@@ -44,21 +44,27 @@ v3 fixtures unchanged and test beyond the former port caps as well.
 
 Owner pick, 2026-11-20 5:12 PM ET (Luna question card): "F03: same deck, exterior, facing out, within 1 cell"
 
-**Interpretation pending F21:** The pick requires the same deck, exterior hull
-placement, outward facing, and alignment within 1 cell. Which visitor deck is
-"the same deck" and the distance measure and reference point remain Open for
-Luna, not guessed. F02 sets the port/hangar size distinction; F18 settles the
-complete port pass rule and use of any compatible matching visitor airlock.
+**Resolved for ports by Luna, under owner delegation 2026-11-23.** The
+visitor airlock's deck index must equal the port's deck index. Measure between
+the centres of the rotated footprints in grid cells. At least one axis must
+have zero displacement, and the other may differ by up to one cell, inclusive.
+Doubled integer centres preserve half-cell offsets exactly. The bundled 2×2
+port and 1×1 airlock have different centre parity on both axes, which makes
+every integer-grid placement of that pair diagonal.
 
-`index.html:checkDocking` collects interface labels from any
-reachable, clear visitor airlock and checks label equality. It does not compare
-transformed airlock positions or facing. The v4 docking check must evaluate
-same-deck placement, exterior hull position, outward facing, and the 1-cell
-alignment rule, alongside approach clearance (#50/#52). Treating the 1-cell
-limit as inclusive is an interpretation pending Luna's F21 answer, along with
-the visitor-deck mapping, distance measure, and reference point. Interface-label
-equality alone does not prove alignment. Remove port size caps; retain hangar
-width, length, and deck-count limits.
+The optional `docking.alignment` policy requires `targetKind: port`,
+`sameDeck: true`, `referencePoint: centres`, `distanceMetric: manhattan`,
+`singleAxis: true`, and `maxDistanceCells: 1`. Docking uses these policy values
+and applies the same convention to v4 snapshots without the policy. Any
+eligible, compatible exterior outward-facing airlock satisfies port check (c).
+Without one, the check fails with `dock_no_matching_airlock`. Visitor crew
+access and approach remain structural check (a) requirements. Eligible hangar
+candidates retain `pending_F21`.
+
+Historical prototype checkDocking compared compatible interface labels but
+did not compare airlock/target centres. Interface equality alone does not prove
+the resolved alignment. Ports retain no size cap; hangars retain their active
+width, length and deck limits.
 
 ## F04 — Blank action inherits station mode
 
@@ -261,8 +267,8 @@ and visiting ship, `dock` passes only if all four conditions hold:
 - (a) No structural fault in either ship (station host or visitor).
 - (b) Station crew can reach the port.
 - (c) At least one compatible matching visitor airlock is crew-reachable and
-  clear, and meets F03: same deck, exterior, facing out, within 1 cell (F21
-  remains open for the deck mapping and distance convention). A visitor
+  clear, and meets F03: same port deck, exterior, facing out, and within one
+  cell by orthogonal centre distance. A visitor
   reachability or clearance failure ties to check (a) at the rules' `error`
   severity (v3).
 - (d) Approach clearance.
@@ -280,9 +286,9 @@ errors; `:3636-3640` records visitor-airlock crew reachability and clearance,
 and `:3793` filters matches to reachable, clear airlocks; `:3800` requires a
 matching reachable exterior visitor airlock; `:3801` requires station crew
 reachability. Visitor reachability and clearance also feed check (a) at the rules'
-`error` severity (v3). F03 adds geometric alignment requirements, with its deck
-mapping and distance convention still pending F21; F02 removes the prototype's
-port size envelope. Issue #50 already contains these acceptance items and remains open.
+`error` severity (v3). F03 adds port alignment requirements resolved by Luna,
+under owner delegation 2026-11-23. F02 removes the prototype's port size
+envelope. Issue #50 already contains these acceptance items and remains open.
 
 ## F19 — Allowed docking rotations
 
@@ -321,15 +327,19 @@ rule here.
 
 ## F21 — Same-deck mapping and 1-cell measurement
 
-**Open for Luna, not guessed.** For F03, which visitor deck counts as 'the same
-deck', and how is 'within 1 cell' measured, from what reference point?
-
-The owner pick gives the alignment requirements but does not define the visitor
-deck mapping, distance measure, or reference point. An inclusive 1-cell limit
-is an interpretation pending this answer, not a settled rule. Keep F03's other
-requirements and F18's port checks; do not guess the missing convention.
+**Resolved for ports by Luna, under owner delegation 2026-11-23.** Match the
+visitor airlock deck to the port deck and measure the rotated footprint centres
+using the exact, inclusive one-cell orthogonal bound in F03. Hangar check (c)
+continues to return `pending_F21` when a compatible exterior outward-facing
+airlock exists. Hangar rotation and envelope handling remain under F19.
 
 ## F22 — Loader boundary and open prototype differences (#49)
+
+The name-length decision from **Luna, under owner delegation 2026-11-23**,
+resolves this portion of F22: blueprint names and ship/station default names
+count extended grapheme clusters under the active name cap. Input UTF-8 bytes
+are preserved without normalization. Deck names and migration-note limits
+remain separate decisions.
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -345,14 +355,10 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The following three prototype differences are **Open for Luna, not guessed**,
-with no value picked. Current behaviour is an **interim interpretation**, not
-a settled technical encoding contract:
+The remaining prototype differences are **Open for Luna, not guessed**, with
+no value picked. Current behaviour for those differences is an **interim
+interpretation**, not a settled technical encoding contract:
 
-- Name-length counting: the current loader counts Unicode scalar values; the
-  prototype uses JavaScript UTF-16 length units (`index.html:3702`, `:3557`).
-  Thus 41–80 astral characters currently fit v4's 80-character limit but exceed
-  the prototype's limit. The counting choice remains open.
 - Label trimming and fallback: the current loader preserves empty and
   whitespace-only labels without trimming or a fallback; the prototype's
   `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
@@ -394,7 +400,10 @@ The #49 blank-design F20 exclusions remain unchanged.
 
 The prototype required structural validity, a reachable and clear visitor
 airlock, a clear approach, the size envelope, deck limits, and station crew
-reachability. F21 alignment still remains pending in this unit. F19 is now
+reachability. For ports, check (c) certifies the same deck and inclusive
+one-cell orthogonal centre distance decided by Luna, under owner delegation
+2026-11-23. Hangars retain `pending_F21` when an eligible airlock exists.
+F19 is now
 resolved by Luna, under owner delegation 2026-11-23: either cardinal width/length
 orientation passes, and every other envelope fails with measured structured
 details. The rule-defined visitor deck cap remains independent.
@@ -402,7 +411,11 @@ Ports have no size envelope and the API selects no visitor airlock. F18(a)–(d)
 have independent public switches, with selected-target access/approach rule
 families disabled consistently when (b)/(d) is disabled; defaults retain all
 structural faults. Visitor-airlock access and clearance remain structural
-findings at their active rule severities (v3 error).
+findings at their active rule severities (v3 error). With port matching enabled,
+check (a) also requires one aligned visitor candidate to meet both error-level
+access and clearance requirements; ordinary structural issues are retained
+even if a usable aligned spare exists. Disabling (c) suppresses only these
+alignment-specific supplemental findings within (a).
 Truncated carried-craft diagnostics retain the bounded collected issues and the
 root `issues_truncated` marker under the shared 128-issue cap. The resource
 failure is terminal: `validate` and `dock` return FAIL with `data: null`, matching
@@ -415,8 +428,8 @@ to those test callers.
 Multi-deck holds now use the optional `holds` records documented in
 [HOLDS.md](HOLDS.md). F11–F17 and F19 are resolved by
 Luna, under owner delegation 2026-11-23. Existing floor and catalogue material
-is counted once; no new volume capacity, mass or price is guessed. F20/F21
-remain pending in this unit. Earlier snapshots below retain their historical
+is counted once; no new volume capacity, mass or price is guessed. F20 and hangar F21
+remain pending in this unit; port F03/F21 is resolved. Earlier snapshots below retain their historical
 wording and do not supersede the resolved findings above.
 
 ## F24 — Performance implementation boundary and canonical comparison (#51)
@@ -469,7 +482,7 @@ beside an F20 exclusion. Complete readiness, jump readiness, and theoretical
 range are separate outputs. The blank source defaults to a ship; station
 creation is explicit, without editor history.
 
-Five independent suites cover performance. F20 and F21 remain pending.
+Five independent suites cover performance. F20 and hangar F21 remain pending; port F03/F21 is resolved above.
 Luna resolved F11–F17 and F19 under owner delegation on 2026-11-23.
 
 ## F25 — Headless preview presentation and reference-scene boundary (#53)
@@ -499,9 +512,10 @@ length bounds.
 <summary>Historical rendering scope before the hold decisions</summary>
 
 Every rendered panel retains its blueprint index and name. This does not decide
-physical deck levels or hold numbering (F16). F11–F17, F19, F20, and F21 remain
-**Open for Luna, not guessed**. Unsupported holds remain pending through the
-existing validator, and rendering supplies no stand-in performance values.
+physical deck levels or hold numbering (F16). F11–F17, F19, F20, and hangar
+F21 remain **Open for Luna, not guessed**; port F03/F21 alignment is resolved
+above. Unsupported holds remain pending through the existing validator, and
+rendering supplies no stand-in performance values.
 
 </details>
 
@@ -1005,14 +1019,10 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The following three prototype differences are **Open for Luna, not guessed**,
+The following two prototype differences are **Open for Luna, not guessed**,
 with no value picked. Current behaviour is an **interim interpretation**, not
 a settled technical encoding contract:
 
-- Name-length counting: the current loader counts Unicode scalar values; the
-  prototype uses JavaScript UTF-16 length units (`index.html:3702`, `:3557`).
-  Thus 41–80 astral characters currently fit v4's 80-character limit but exceed
-  the prototype's limit. The counting choice remains open.
 - Label trimming and fallback: the current loader preserves empty and
   whitespace-only labels without trimming or a fallback; the prototype's
   `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains

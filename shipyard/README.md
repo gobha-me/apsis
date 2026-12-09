@@ -31,9 +31,12 @@ Imported caches and embedded rules are discarded and replaced by active data.
 Rules are the sole balance authority. Names and budgets are never trimmed or
 clamped. `technicalLimits.maxBlueprintNameCharacters` is 80;
 `technicalLimits.maxBudgetInputCr` is 100000000, solely an input sanity limit.
+Blueprint and ship/station default names count extended grapheme clusters using
+vendored utf8proc, without Unicode normalization; generic schema, deck and note
+lengths remain scalar-based. Decision: **Luna, under owner delegation 2026-11-23**.
 The shipyard does not enforce player affordability. Ports have no size envelope;
-hangars retain their rule-defined dimensions and deck count. Docking uses the four right-angle facings; F03 distance conventions remain
-pending in this unit.
+hangars retain their rule-defined dimensions and deck count. Port F03 alignment
+uses same-deck orthogonal centre distance. Docking uses the four right-angle facings.
 
 Include `<apsis/shipyard/validator.hpp>` for the public operations:
 
@@ -49,9 +52,15 @@ Docking reports each F18 check separately; `DockOptions` independently controls
 `structural` (a), `portReachability` (b), `matchingAirlock` (c), and
 `approachClearance` (d). CLI and HTTP always use defaults and never map request
 fields to these switches; the public types remain for independent tests of the
-real checks. Pending F21 prevents certifying a port dock; hangar width/length fits use
-either cardinal orientation. No visitor airlock is selected. See the precise pending and switch
-semantics in CONTRACT.md.
+real checks. The F03/F21 decision by Luna, under owner delegation 2026-11-23,
+applies to ports. A compatible exterior outward-facing airlock on the port
+deck satisfies check (c) if the exact footprint centres coincide or differ by
+at most one cell along a single axis. Docking reads the port-only
+`docking.alignment` policy from the loaded rules. The schema fixes the same-deck,
+single-axis one-cell convention, which also applies to older v4 snapshots
+without the policy. Hangar check (c) reports `pending_F21` for an eligible
+airlock, independently of the cardinal-only F19 envelope fit.
+See CONTRACT.md for complete check and diagnostic semantics.
 
 Include `<apsis/shipyard/perf.hpp>` for performance and blank authoring sources:
 

@@ -25,4 +25,6 @@ Result<ImportedDefinition> import_parsed_definition(const Json& input,
     const RoundedFractions& rounded_fractions, const Json& load_overrides,
     CarriedTotals* performance_totals = nullptr);
 std::size_t character_count(std::string_view utf8);
+// Design names count extended grapheme clusters; other text stays scalar-counted.
+std::size_t grapheme_count(std::string_view utf8);
 } // namespace apsis::shipyard::detail

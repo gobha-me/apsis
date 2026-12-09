@@ -16,12 +16,14 @@ the request time limit (#52). Draft schemas describe shape; the loader then
 checks active catalogue references, grid coordinates, module IDs/nextId,
 rotations, interfaces, carry depth, and limits.
 C0 and DEL controls are rejected in labels/notes; no Unicode normalization
-occurs. F22's name-length counting and label trimming/fallback choices are
-**Open for Luna, not guessed**, with no value picked. The current loader's
-Unicode scalar-value counting and preservation of empty or whitespace-only
-labels without trimming or fallback are an **interim interpretation**. The
-prototype instead uses JavaScript UTF-16 length units and trims labels with a
-fallback. These differences are not a settled technical encoding contract.
+occurs. Blueprint names and ship/station defaults count extended grapheme
+clusters under active `technicalLimits.maxBlueprintNameCharacters` (bundled 80),
+including names in carried craft. Name counting is resolved by **Luna, under
+owner delegation 2026-11-23**. Vendored utf8proc 2.12.0 / Unicode 18.0.0
+supplies stateful UAX #29 segmentation. Generic JSON Schema `minLength` /
+`maxLength`, deck names, and migration notes still count Unicode scalar values.
+Grapheme counting preserves the original name bytes. F22 trim/fallback policy
+is separate from this contract and is tracked in #81 and #82.
 Integers accept mathematical integral JSON numbers, including
 1.0, within active bounds and the interoperable exact range.
 
@@ -145,23 +147,56 @@ and measured details. `DockOptions.structural`, `.portReachability`,
 (c), and (d). With defaults, (a) includes all host/visitor structural issues.
 Disabling (b) also disables the selected target's crew-access finding inside
 (a); disabling (d) likewise disables that target's approach finding inside (a).
-Other modules retain their checks. Disabling (a) leaves (b) and (d) active.
-Visitor-airlock crew access and clearance are structural findings under (a), at
-the active `unreachable_component` and `blocked_approach` severities (v3: error).
-They are not duplicated under (c). This permits independent mutation evidence
-for each check without mocking. Disabled checks are explicit in the output.
+Other modules retain their ordinary structural checks. Disabling (a) leaves
+(b), (c), and (d) active.
 
-Check (c) counts compatible, exterior, outward-facing airlocks without choosing
-one. If a candidate exists, it returns `pending_F21` and status `PENDING` rather
-than guessing visitor-deck mapping, a distance measure, reference point, or
-inclusivity of the 1-cell bound. Overall docking is FAIL while certification is
-pending (`data.pending=true`), even though the pending issue is a warning.
-Ports have no size fields or envelope checks. Hangars retain the exact active
-width, length and visitor deck limits. F19 was resolved by
+With (a) and (c) enabled for a port and at least one aligned candidate, (a)
+additionally requires at least one aligned visitor airlock to satisfy both
+error-level crew access and clearance requirements, using the active
+`unreachable_component` and `blocked_approach` severities (v3: error). If no aligned candidate meets all
+error-level requirements, (a) supplements missing error diagnostics. Missing
+warning-level diagnostics are added even when an aligned candidate meets all
+error-level requirements. These supplemental findings are deduplicated against
+ordinary structural findings by issue code and module path. A usable aligned
+spare never removes an ordinary structural finding or changes its severity.
+Disabling (c) suppresses only the alignment-specific supplemental findings
+within (a), not the ordinary visitor structural checks. Disabling (a)
+suppresses ordinary structural findings from the top-level issue list and
+prevents supplemental ones; (c) does not duplicate them. This permits independent mutation
+evidence for each check without mocking. Disabled checks are explicit in the
+output.
+
+**Resolved by Luna, under owner delegation 2026-11-23.** For ports, the
+visitor airlock's deck index must equal the port's deck index. Measure between
+the centres of the rotated footprints in grid cells. A qualifying offset has
+zero displacement on at least one axis and an inclusive distance of at most
+one cell along the other. Doubled integer centres preserve exact half-cell
+offsets even on large sparse grids. The stock 2×2 port and 1×1 airlock differ
+by half a cell on both axes at their nearest integer-grid placements, so they
+fail the orthogonal test.
+
+The optional `docking.alignment` policy requires `targetKind: port`,
+`sameDeck: true`, `referencePoint: centres`, `distanceMetric: manhattan`,
+`singleAxis: true`, and `maxDistanceCells: 1`. Docking reads the policy from the
+loaded rules and uses the same values for older v4 snapshots without it. Port
+check (c) details and the `dock_no_matching_airlock` issue details both report
+these values, with the limit named `maximumDistanceCells` in the response.
+Check (c) passes for any compatible exterior outward-facing airlock that
+satisfies port alignment. Otherwise it fails with `dock_no_matching_airlock`.
+The API reports candidate counts without selecting an airlock or transforming
+the visitor. Visitor crew access and approach remain structural check (a)
+requirements.
+
+Ports have no size fields or envelope checks. For hangars, check (c) reports
+`PENDING` with `pending_F21` if a compatible exterior outward-facing airlock
+exists and reports `FAIL` with `dock_no_matching_airlock` otherwise. Hangars
+report active width, length, and deck limits and enforce the exact deck limit.
+F19 was resolved by
 Luna, under owner delegation 2026-11-23: only the four right-angle facings are
 allowed. The exact fit is `(w <= W && l <= L) || (l <= W && w <= L)`.
 An over-limit visitor receives `dock_hangar_size_limit` with measured details;
 no diagonal epsilon calculation or `pending_F19` is used.
+No visitor rotation or airlock picker exists.
 
 Multi-deck holds are accepted as optional blueprint `holds` records, including
 within carried designs. [HOLDS.md](HOLDS.md) specifies the grid rectangle and
@@ -245,6 +280,7 @@ state is inherited. F20 does not reject these sources or Wayfarer Anchorage;
 ordinary structural issues remain inspectable. Performance retains normalized
 hold records through load overrides and uses the actual floor and catalogue
 material described in [HOLDS.md](HOLDS.md).
+Ports use the resolved F03/F21 same-deck orthogonal centre rule. Hangar alignment remains pending F21.
 
 The five independent performance suites cover all four scenarios, load
 overrides, carried loads and child-specific formula failures, all five explicit
@@ -275,8 +311,9 @@ RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
 canonical form. Later independent tests should lock down the settled contracts;
-the three F22 prototype differences remain open and answer none of F11–F17 or
-F19–F21.
+F22 name-length counting is resolved as specified above; the two remaining
+prototype differences (label trimming/fallback and migration-note overflow)
+remain open and answer none of F11–F17 or F19–F21.
 
 
 ## Headless rendering (#53)

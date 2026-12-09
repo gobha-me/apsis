@@ -52,6 +52,9 @@ inline void append_terminal_structure_issue(std::vector<Issue>& issues, const Is
     else add_issue(issues, issue);
 }
 
+Issue make_structural_issue(const Json& rules, std::string code, std::string message,
+                            std::string path, Json details);
+
 // Input has already passed import_definition's schema and rule scalar checks.
 StructureReport inspect_structure(const Json& blueprint,
                                   const RulesSnapshot& rules,

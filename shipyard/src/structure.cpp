@@ -153,15 +153,15 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
     const auto grid_width = rules.at("grid").at("w").get<Coordinate>();
     const auto grid_height = rules.at("grid").at("h").get<Coordinate>();
     StructureReport result;
+    // Use the same rule attribution and severity as the supplemental
+    // aligned-airlock findings in docking.
     const auto issue = [&](std::string code, std::string message,
                            std::string location, Json details = Json::object()) {
-        const auto rule = severity_rule(code);
-        const auto level = severity(rules, rule);
-        details["rule"] = rules.at("validation").at("checks").contains(rule)
-            ? "/validation/checks/" + rule : "/validation/defaultSeverity";
-        add_issue(result.issues, {std::move(code), level, std::move(message),
-                                  std::move(location), std::move(details)});
+        add_issue(result.issues,
+                  make_structural_issue(rules, std::move(code), std::move(message),
+                                        std::move(location), std::move(details)));
     };
+
     try {
         std::map<std::string, const Json*, std::less<>> catalogue;
         for (const auto& part : rules.at("parts")) catalogue.emplace(part.at("id").get<std::string>(), &part);
@@ -598,5 +598,14 @@ StructureReport inspect_structure(const Json& blueprint, const RulesSnapshot& sn
         return {{{"structure_resource_limit", "error", "Hold checks exceed the operational structural work limit.",
                   exceeded.path, {{"limit", max_hold_work}}}}, {}};
     }
+}
+
+Issue make_structural_issue(const Json& rules, std::string code, std::string message,
+                            std::string path, Json details) {
+    const auto rule = severity_rule(code);
+    const auto level = severity(rules, rule);
+    details["rule"] = rules.at("validation").at("checks").contains(rule)
+        ? "/validation/checks/" + rule : "/validation/defaultSeverity";
+    return {std::move(code), level, std::move(message), std::move(path), std::move(details)};
 }
 } // namespace apsis::shipyard::detail

@@ -154,8 +154,9 @@ int main() {
         const auto bytes = read("rules/apsis-rules-v4.json");
         require(active.sha256() == sha256(bytes),
                 "active SHA-256 must hash original bytes");
-        require(active.sha256() == "d9a9946f64e6a390daed47aa65545ed4f46b98138c4024475904c29d223a5e8f",
-                "Luna hold rules exact byte identity, rulesVersion4 retained");
+        require(active.sha256() == "cb6e79c92723cf5c02a843ca17691b96ff67ef7a"
+                                   "7e322315a43b698d2943ce1a",
+                "reviewed v4 rules byte identity");
         const auto changed_bytes = bytes + "\n";
         const auto changed = load_rules(changed_bytes, schema_set);
         require(changed.ok(), "trailing JSON whitespace must be accepted");
