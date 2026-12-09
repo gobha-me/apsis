@@ -49,6 +49,49 @@ int main() {
   const auto wren = canonical("wren", active, schema);
   Suite suite;
 
+  suite.run("docking checks names at the grapheme cap for each participant", [&] {
+    const auto exported_host =
+        import_definition(station().dump(), active, schema);
+    require(exported_host.ok(), "station must export as a v4 definition");
+    auto host = exported_host.value->definition;
+    auto ship = visitor();
+
+    // Each repetition contributes four clusters on each side.
+    std::string host_name;
+    std::string visitor_name;
+    for (int i = 0; i < 20; ++i) {
+      host_name += "A\U0001F680e\u0301\U0001F1FA\U0001F1F8";
+      visitor_name += "B\U0001F44D\U0001F3FD"
+                      "\U0001F469\U0001F3FD\u200D\U0001F680"
+                      "1\uFE0F\u20E3";
+    }
+    host["blueprint"]["name"] = host_name;
+    ship["name"] = visitor_name;
+    const auto at_limit = dock_at_port(host, ship, active, schema);
+    require(at_limit.at("data").is_object() &&
+                at_limit.at("data").at("checks").contains("c") &&
+                !has_issue(at_limit, "field_limit"),
+            "both 80-cluster names must reach docking checks");
+
+    auto long_host = host;
+    long_host["blueprint"]["name"] = host_name + "x";
+    auto long_ship = ship;
+    long_ship["name"] = visitor_name + "x";
+    for (const auto &[report, path] :
+         {std::pair{dock_at_port(long_host, ship, active, schema),
+                    "/host/blueprint/name"},
+          std::pair{dock_at_port(host, long_ship, active, schema),
+                    "/visitor/name"}}) {
+      rejected_early(report, "field_limit", path);
+      const auto &issues = report.at("issues");
+      require(std::any_of(issues.begin(), issues.end(), [&](const Json &item) {
+                return item.at("code") == "field_limit" &&
+                       item.at("severity") == "error" && item.at("path") == path;
+              }),
+              "the 81st cluster must produce an error at " + std::string(path));
+    }
+  });
+
   suite.run("K05 matching airlock must face exterior rather than floor", [&] {
     const auto station = orthogonal_station();
     const auto rules = orthogonal_rules(active, schema);
