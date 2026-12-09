@@ -1071,5 +1071,35 @@ int main() {
     finding(docked, "hold_span", std::string("/visitor") + path);
     finding(dock(carrier.dump(), 0, 5, visitor().dump(), active, schema), "hold_span", std::string("/host") + path);
   });
+  suite.run("a rounded hold fraction in a craft on carrier deck 1 is reported", [&] {
+    auto child = volume();
+    child["buildType"] = "ship";
+    child["holds"][0]["lastDeck"] = "__raw_number__";
+    auto carrier = station();
+    carrier["decks"].push_back({{"name", "Deck 2"}, {"floors", carrier["decks"][0]["floors"]}, {"modules", Json::array()}});
+    const auto id = carrier.at("nextId").get<int>();
+    carrier["nextId"] = id + 1;
+    carrier["decks"][1]["modules"].push_back({{"id", id}, {"type", "shuttleDock"}, {"x", 12}, {"y", 5}, {"r", 0}, {"craft", child}});
+    const auto report = import_definition(with_raw_number(carrier, "1.99999999999999999999"), active, schema);
+    require(!report.ok() && issue(report.issues, "schema_error", "/decks/1/modules/0/craft/holds/0/lastDeck"),
+            "Carried craft on every carrier deck are checked for rounded hold fractions");
+  });
+
+  suite.run("a floorless part covering all but the last hold row leaves the column open", [&] {
+    auto d = volume(3, 7, 6, hold(0, 2, 8, 5, 1, 2));
+    for (int deck : {1, 2}) {
+      d["decks"][deck]["floors"].erase("8,5");
+      d["decks"][deck]["floors"].erase("8,6");
+    }
+    const auto id = d.at("nextId").get<int>();
+    d["nextId"] = id + 1;
+    d["decks"][1]["modules"].push_back({{"id", id}, {"type", "cockpit"}, {"x", 8}, {"y", 5}, {"r", 0}});
+    const auto report = validate(d.dump(), active, schema);
+    require(has_issue(report, "missing_floor") && !has_issue(report, "hold_open_column"),
+            "(8,6) stays open on every upper deck");
+    d["decks"][2]["floors"]["8,6"] = true;
+    require(has_issue(validate(d.dump(), active, schema), "hold_open_column"), "Flooring the last cell closes it");
+  });
+
   return suite.finish();
 }
