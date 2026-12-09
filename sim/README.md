@@ -20,11 +20,16 @@ V020=/path/to/v0.20 ./gates_l2.sh                 # layer 2 (the port gate needs
 ./build/pilot_gates law                           # layer 4: ways out, logs, odd departures, exile and breach, grave
 ./build/pilot_exp 40 && python3 tools/agg3.py     # layer 3: tank sweep, rescue, debt, opening, range (agg_l3.txt)
 python3 tools/agg4.py                             # layer 4a: per style at the stock tank: law, logs, recovery, pirates (agg_l4.txt)
-./build/pilot_exp 40 300 && python3 tools/aggwide.py   # wide sample: 300 random seeds (rescue debt, end states)
 ./build/world_wide                                # 1,000-seed war, Core and supply (world_wide_l2.txt)
 ./build/pilot_bench                               # per pilot-year speed
 ./build/params_md                                 # every rule switch and placeholder (the tables below)
 ```
+
+For a wide sample of rescue debt and end states, run
+`./build/pilot_exp 40 300 && python3 ../tools/aggwide.py` from `sim/` in an
+Apsis checkout. The report shares its debt statistics with the rescue-debt
+sampler. In a standalone simulation export, run
+`./build/pilot_exp 40 300 && python3 tools/aggwide.py` with the bundled report.
 
 `pilot_exp` takes `APSIS_SET=name=value,...` to change any placeholder and `APSIS_OFF=rule,...` to switch rules off (the E4 ablations: `tools/abl4.py` compares them), plus the older `APSIS_DRIVE`, `APSIS_MSPACE` and `APSIS_MMASS`.
 

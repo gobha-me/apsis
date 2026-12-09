@@ -117,5 +117,188 @@ int main() {
             "disabled structural reporting must still retain the terminal marker");
   });
 
+  suite.run("port-only clearance shares the issue cap", [&] {
+    // Both designs have one reactor in their original fixtures. Twelve host
+    // reactors and eleven visitor reactors produce 66 + 55 pairwise
+    // overlaps. Two additional independent pairs bring this to 123 ordinary
+    // findings.
+    auto station = twelve_reactors(orthogonal_station());
+    for (int x : {4, 6}) {
+      add_module(station, "microReactor", x, 7);
+      add_module(station, "microReactor", x, 7);
+    }
+    auto ship = aligned_visitor();
+    for (int i = 0; i < 10; ++i)
+      add_module(ship, "microReactor", 9, 8);
+
+    // The aligned airlock at (6,10) faces left. A connected hull spur
+    // obstructs its approach without filling the adjacent (5,10) cell.
+    // The clear spare at (6,13) permits standalone validation but is
+    // outside the one-cell port alignment bound.
+    fill_rectangle(ship, 4, 8, 2, 1);
+    fill_rectangle(ship, 4, 9, 1, 2);
+    add_module(ship, "airlock", 6, 13, 1);
+
+    auto data = orthogonal_rules(active, schema).data();
+    data["validation"]["checks"]["invalid_blueprint"]["severity"] = "warning";
+    data["validation"]["checks"]["blocked_approach"]["severity"] = "warning";
+    const auto ordinary = load_rules(data.dump(), schema);
+    require(ordinary.ok(), "The ordinary clearance and overlap warnings load");
+    for (auto &part : data["parts"])
+      if (part.at("id") == "airlock")
+        part["clearApproach"] = false;
+    const auto relaxed = load_rules(data.dump(), schema);
+    require(relaxed.ok(), "The part-level clearance exemption loads");
+
+    const auto standalone = validate(ship.dump(), *relaxed.value, schema);
+    require(standalone.at("pass") == true &&
+                count(standalone, "module_overlap") == 55 &&
+                !has_issue(standalone, "blocked_approach"),
+            "The visitor has overlap warnings, but no ordinary clearance "
+            "finding");
+
+    DockOptions no_matching;
+    no_matching.matchingAirlock = false;
+    for (int pairs : {2, 3}) {
+      if (pairs == 3) {
+        add_module(station, "microReactor", 8, 7);
+        add_module(station, "microReactor", 8, 7);
+      }
+      const auto overlaps = 121 + pairs;
+      const auto control =
+          dock_at_port(station, ship, *relaxed.value, schema, no_matching);
+      require(control.at("pass") == true &&
+                  control.at("data").at("checks").at("c").at("status") ==
+                      "DISABLED" &&
+                  count(control, "module_overlap") == std::size_t(overlaps) &&
+                  count(control, "pending_F20") == 1 &&
+                  count(control, "pending_performance") == 2 &&
+                  control.at("issues").size() == std::size_t(overlaps + 3),
+              "Ordinary warnings and the three import advisories fit below "
+              "the cap");
+
+      const auto report = dock_at_port(station, ship, *relaxed.value, schema);
+      if (pairs == 2) {
+        // Exactly 127 warnings fit. The new finding uses the same budget
+        // whether it comes from ordinary validation or port-only
+        // inspection.
+        for (const auto &candidate :
+             {report, dock_at_port(station, ship, *ordinary.value, schema)}) {
+          const auto &checks = candidate.at("data").at("checks");
+          require(candidate.at("pass") == true &&
+                      candidate.at("data").at("pending") == false &&
+                      checks.at("a").at("status") == "PASS" &&
+                      checks.at("c").at("status") == "PASS" &&
+                      checks.at("c").at("details").at("alignedAirlockCount") ==
+                          1 &&
+                      candidate.at("issues").size() == 127 &&
+                      count(candidate, "module_overlap") == 123 &&
+                      count(candidate, "blocked_approach") == 1 &&
+                      !has_issue(candidate, "issues_truncated"),
+                  "The 127th warning must fit without duplicating ordinary "
+                  "clearance");
+          const auto &issues = candidate.at("issues");
+          const auto blocked =
+              std::find_if(issues.begin(), issues.end(), [](const Json &item) {
+                return item.at("code") == "blocked_approach";
+              });
+          require(blocked->at("severity") == "warning" &&
+                      blocked->at("path") ==
+                          "/visitor/blueprint/decks/0/modules/3" &&
+                      blocked->at("details") ==
+                          Json{{"deck", 0},
+                               {"moduleId", 4},
+                               {"rule", "/validation/checks/blocked_approach"}},
+                  "The retained warning identifies the uniquely aligned "
+                  "airlock");
+          require(checks.at("a").at("details").at("structuralIssues").size() ==
+                      124,
+                  "The nested structural list also retains exactly one "
+                  "clearance warning");
+        }
+      } else {
+        // With one more ordinary overlap, including the supplemental
+        // warning exceeds the shared cap. Warning-only inputs now fail.
+        terminal_marker(report, "dock");
+        require(report.at("issues").size() == 128 &&
+                    count(report, "pending_F20") == 1 &&
+                    count(report, "pending_performance") == 2,
+                "Truncation preserves the shared budget and import advisories");
+        for (const auto &item : report.at("issues"))
+          if (item.at("code") != "issues_truncated")
+            require(item.at("severity") == "warning",
+                    "Only the resource marker turns warning-only docking "
+                    "into failure");
+
+        DockOptions no_structure;
+        no_structure.structural = false;
+        const auto disabled =
+            dock_at_port(station, ship, *relaxed.value, schema, no_structure);
+        require(disabled.at("pass") == true &&
+                    disabled.at("data").at("checks").at("a").at("status") ==
+                        "DISABLED" &&
+                    disabled.at("data").at("checks").at("c").at("status") ==
+                        "PASS" &&
+                    disabled.at("issues").size() == 3,
+                "Disabling structural prevents the supplemental warning, "
+                "not alignment");
+      }
+    }
+    // The temporary structural list has its own 127-diagnostic boundary
+    // even when (a) is disabled and only the import advisories are public.
+    // Three further disjoint reactor pairs bring 124 ordinary findings to
+    // exactly 127; none alters the visitor's alignment or blocked approach.
+    for (int x : {4, 6, 8}) {
+      add_module(station, "microReactor", x, 9);
+      add_module(station, "microReactor", x, 9);
+    }
+    for (int total : {127, 128}) {
+      if (total == 128) {
+        add_module(station, "microReactor", 10, 9);
+        add_module(station, "microReactor", 10, 9);
+      }
+      const auto host_validation = validate(station.dump(), *relaxed.value, schema);
+      require(host_validation.at("pass") == true &&
+                  count(host_validation, "module_overlap") ==
+                      std::size_t(total - 55),
+              "Each design remains independently below the structural cap");
+      for (bool matching : {false, true}) {
+        DockOptions options;
+        options.structural = false;
+        options.matchingAirlock = matching;
+        const auto report =
+            dock_at_port(station, ship, *relaxed.value, schema, options);
+        if (total == 127) {
+          const auto &checks = report.at("data").at("checks");
+          const auto &ordinary_issues =
+              checks.at("a").at("details").at("structuralIssues");
+          require(report.at("pass") == true &&
+                      report.at("data").at("pending") == false &&
+                      checks.at("a").at("status") == "DISABLED" &&
+                      checks.at("c").at("status") ==
+                          (matching ? "PASS" : "DISABLED") &&
+                      checks.at("c").at("details").at("alignedAirlockCount") == 1 &&
+                      ordinary_issues.size() == 127 &&
+                      std::all_of(ordinary_issues.begin(), ordinary_issues.end(),
+                                  [](const Json &item) {
+                                    return item.at("code") == "module_overlap" &&
+                                           item.at("severity") == "warning";
+                                  }) &&
+                      report.at("issues").size() == 3,
+                  "A disabled structural check must not spend a diagnostic "
+                  "slot on supplemental clearance, even at its exact cap");
+        } else {
+          terminal_marker(report, "dock");
+          require(report.at("issues").size() == 4 &&
+                      count(report, "module_overlap") == 0 &&
+                      count(report, "pending_F20") == 1 &&
+                      count(report, "pending_performance") == 2,
+                  "A genuine structural overflow remains terminal regardless "
+                  "of the matching and structural switches");
+        }
+      }
+    }
+  });
+
   return suite.finish();
 }
