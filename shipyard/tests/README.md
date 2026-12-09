@@ -1051,3 +1051,22 @@ existing 30-second watchdog and 120-second CTest timeout.
 </details>
 
 </details>
+
+### Holds integration mutation measurement
+
+The pinned Mull 0.37.0 / LLVM 20.1.2 run after integrating #90 and #85
+measured 812/886 killed (91.65%), 74 surviving identities. The two reviewed
+regressions (rounded fractions in a craft on carrier deck 1 and the final
+uncovered hold row) address the two previously killable survivors. All
+remaining newly recorded identities are the three reviewed parser equivalents
+or unreachable API paths in `integral_token`:
+
+- `last_digit < integral_end`: equality cannot occur because the former
+  identifies a nonzero digit and the latter identifies the separator or end.
+- The sign-offset addition differs under mutation only for negative values;
+  hold fields reaching the precision check already passed their schema minimum.
+- Incrementing the minimum exponent differs under mutation for large rounded
+  nonintegral values outside the hold fields' schema maximum.
+
+The recorded baseline increases the measured scope and required score and
+decreases allowed survivors; no test, runner or gate behavior was changed.
