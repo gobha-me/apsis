@@ -630,9 +630,14 @@ if (process.argv.includes('--export-stdin')) {
       assert.equal(cancelled, true, 'remaining response data must be cancelled');
     }
     // A response exactly at the inclusive limit still loads.
-    const exact = await openViewer('', {
-      body: new Blob([valid, padding]).stream(), contentLength: String(limit),
+    const exactBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(valid);
+        controller.enqueue(padding);
+        controller.close();
+      },
     });
+    const exact = await openViewer('', { body: exactBody, contentLength: String(limit) });
     assert.equal(exact.get('status').className, '', exact.get('status').textContent);
     assert.equal(exact.get('run').hidden, false);
   });
