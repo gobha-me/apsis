@@ -166,10 +166,17 @@ yields its result. The sampler validates each sweep, updates the checkpoint, and
 checks the episode target at that seed boundary. The seed runner's pass-rate
 reporting is described in [seed-runner.md](seed-runner.md).
 
-Existing sampler coverage is in `tests/test_rescue_debt_cli.py`,
-`tests/test_rescue_debt_reporting.py`, and `tests/test_rescue_debt_native.py`.
-Follow-up tests and the CI build step for `rescue_debt_seed` belong to a separate
-`Agent-Role: tests` session.
+The sampler accepts nonnegative completed debt durations and open ages through
+the exact career horizon (`years * 360` days), plus the `-1` sentinel for no
+open episode. The imported career starts the horizon after the initial player
+setup tick; durations exceeding it by even one day are rejected before the
+seed is counted.
+
+Sampler coverage is in `tests/test_rescue_debt_cli.py`,
+`tests/test_rescue_debt_reporting.py`, and `tests/test_rescue_debt_native.py`,
+including completed and open horizon boundaries, repeated SIGTERM during
+checkpoint cleanup, and restoration of the previous signal handler. CI builds
+`rescue_debt_seed` and runs the native adapter tests.
 
 Lint the authored Python with `ruff check tools/rescue_debt_sampler.py` and
 `ruff format --check tools/rescue_debt_sampler.py`. Format-check the adapter

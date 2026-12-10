@@ -62,10 +62,10 @@ def validate_seed(data: object, index: int, years: int) -> dict:
             raise ValueError("career seed/start does not match seed manifest")
         cleared = career.get("debtClear")
         if not isinstance(cleared, list) or any(
-            not integer(days, 0, years * 360 + 1) for days in cleared
+            not integer(days, 0, years * 360) for days in cleared
         ):
             raise ValueError("invalid completed debt durations")
-        if not integer(career.get("debtOpen"), -1, years * 360 + 1):
+        if not integer(career.get("debtOpen"), -1, years * 360):
             raise ValueError("invalid open debt age")
     return data
 
