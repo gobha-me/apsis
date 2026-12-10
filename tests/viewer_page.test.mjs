@@ -305,6 +305,58 @@ if (process.argv.includes('--export-stdin')) {
     run.run.settings.world.zeta.reverse();
     assertRejected(await openViewer(JSON.stringify(run)), /timelineHash/);
   });
+} else if (process.argv.includes('--run-record-types')) {
+  await test('accept valid uint32 seed endpoints and bounded inputs', async () => {
+    for (const seed of [0, 0xffffffff]) {
+      const run = sampleRun();
+      run.run.seed = seed;
+      run.run.inputs = [
+        { day: run.run.startDay, kind: 0, fields: ['0', '0', '0', '0', '0', '0'] },
+        { day: run.run.startDay + run.run.horizon - 1, kind: 10, fields: ['0', '0', '0', '0', '0', '0'] },
+      ];
+      withEvidence(run);
+      const page = await openViewer(JSON.stringify(run));
+      assert.equal(page.get('status').className, '', page.get('status').textContent);
+      assert.equal(page.get('run').hidden, false);
+      assert.equal(JSON.parse(page.get('record').textContent).seed, seed);
+    }
+  });
+  const cases = [
+    ['negative seed', (run) => { run.seed = -1; }],
+    ['seed above uint32', (run) => { run.seed = 0x100000000; }],
+    ['fractional seed', (run) => { run.seed = 42.5; }],
+    ['string seed', (run) => { run.seed = '42'; }],
+    ['too few majors', (run) => { run.majors = 2; }],
+    ['too many majors', (run) => { run.majors = 6; }],
+    ['negative station', (run) => { run.station = -1; }],
+    ['unexpected run field', (run) => { run.unexpected = 'extra'; }],
+    ['unexpected settings group', (run) => { run.settings.unexpected = {}; }],
+    ['nonboolean rule', (run) => { run.settings.rules.rescues = 1; }],
+    ['nonstring core setting', (run) => { run.settings.core.example = 1; }],
+    ['world setting with an invalid nested value', (run) => { run.settings.world.example = [['1'], [2]]; }],
+    ['input before start day', (run) => { run.inputs[0].day = run.startDay - 1; }],
+    ['input at end day', (run) => { run.inputs[0].day = run.startDay + run.horizon; }],
+    ['input kind outside range', (run) => { run.inputs[0].kind = 11; }],
+    ['input with too few fields', (run) => { run.inputs[0].fields.pop(); }],
+    ['input field outside int64', (run) => { run.inputs[0].fields[0] = '9223372036854775808'; }],
+  ];
+  for (const [name, mutate] of cases) {
+    await test(`reject invalid run record: ${name}`, async () => {
+      const run = sampleRun();
+      run.run.inputs = [{ day: run.run.startDay, kind: 6, fields: ['1', '-1', '0', '1', '0', '0'] }];
+      mutate(run.run);
+      // The synthetic fixture has consistent evidence: it must fail on the
+      // run-record type/range check rather than on a digest mismatch.
+      withEvidence(run);
+      assertRejected(await openViewer(JSON.stringify(run)), /invalid run record/);
+    });
+  }
+} else if (process.argv.includes('--verification-note')) {
+  await test('the viewer explains run record and timeline verification and the metadata exception', () => {
+    const note = html.replace(/\s+/g, ' ');
+    assert.match(note, /checks the run record and observation timeline against another digest/);
+    assert.match(note, /Metadata is not covered by these digests/);
+  });
 } else if (process.argv.includes('--timeline-types')) {
   await test('reject ill-typed observations even with a matching timeline hash', async () => {
     const mutations = [

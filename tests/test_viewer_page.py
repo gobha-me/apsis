@@ -44,3 +44,11 @@ class ViewerPageTests(unittest.TestCase):
     def test_loader_rejects_ill_typed_timeline_with_matching_hash(self):
         result = self.run_viewer("--timeline-types")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_loader_rejects_invalid_run_record_with_matching_hash(self):
+        result = self.run_viewer("--run-record-types")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_verification_note_explains_run_record_and_timeline_checks(self):
+        result = self.run_viewer("--verification-note")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
