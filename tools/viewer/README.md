@@ -148,6 +148,8 @@ Missing or malformed checkpoint/hash fields, malformed run/frame/timeline fields
 and digest mismatches leave the run hidden with an error and disabled playback.
 Older exports without `finalCheckpoint`, `framesHash`, or `timelineHash` must be
 regenerated. Chosen files and fetched `run.json` are both limited to 32 MiB.
+Fetched responses are counted by body bytes while reading, and the viewer cancels
+the read at the first chunk exceeding the limit.
 
 These are consistency checks on supplied checkpoint, frame, run-record, and
 timeline evidence, not cryptographic signatures, authentication, or independent
