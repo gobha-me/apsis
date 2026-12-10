@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -638,12 +639,26 @@ def run(args):
     manifest["status"] = "running"
     write_json(output / "manifest.json", manifest)
     try:
+        # Preserve the selected build for both the campaign and command replay.
+        # A native build at the original pathname may be replaced between runs.
+        snapshot_dir = output / "driver"
+        snapshot_dir.mkdir(mode=0o700)
+        pinned_driver = snapshot_dir / driver.name
+        shutil.copyfile(driver, pinned_driver)
+        pinned_driver.chmod(0o500)
+
+        def check_driver():
+            if sha256(pinned_driver) != manifest["provenance"]["driverSha256"]:
+                raise ValueError("driver snapshot does not match recorded binary hash")
+
+        check_driver()
         for case in manifest["cases"]:
             for seed in manifest["seeds"]:
                 for style in manifest["styles"]:
                     name = f"{case['id']}-{seed}-{style}"
+                    check_driver()
                     command = [
-                        str(driver),
+                        str(pinned_driver),
                         str(seed),
                         str(args.majors),
                         str(args.start_day),
@@ -670,6 +685,7 @@ def run(args):
                             check=True,
                             text=True,
                         )
+                    check_driver()
                     path = output / "runs" / f"{name}.json"
                     path.write_text(result.stdout, encoding="utf-8")
                     validate(load_json(path), manifest, case, seed, style)
