@@ -278,6 +278,7 @@ function advance(timestamp) {
 
 async function loadRun(file) {
   const request = ++loadNumber;
+  selectedFile = file;
   pause();
   controls.forEach((control) => { control.disabled = true; });
   byId('run').hidden = true;
@@ -305,7 +306,6 @@ async function loadRun(file) {
     }
     artifact = validate(JSON.parse(text));
     artifactText = text;
-    selectedFile = file;
     position = 0;
     const run = artifact.run;
     byId('run-title').textContent = `Seed ${run.seed}`;
