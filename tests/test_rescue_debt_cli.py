@@ -3,12 +3,16 @@
 import copy
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from tools import rescue_debt_sampler as sampler
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SAMPLER = REPO_ROOT / "tools" / "rescue_debt_sampler.py"
@@ -596,6 +600,74 @@ class RescueDebtCliTests(unittest.TestCase):
                 self.assertEqual(summary["manifest"], [])
                 self.assertEqual(list(output.glob("seed-*.json")), [])
                 self.assertIn(diagnostic, result.stderr)
+
+
+
+    def test_debt_durations_accept_exact_horizon_and_reject_one_day_beyond(self):
+        for years in (1, 40):
+            limit = years * 360
+            for field, diagnostic in (
+                ("debtClear", "invalid completed debt durations"),
+                ("debtOpen", "invalid open debt age"),
+            ):
+                with self.subTest(years=years, field=field):
+                    record = seed_record(0, years=years)
+                    record["careers"][-1][field] = (
+                        [limit] if field == "debtClear" else limit
+                    )
+                    self.assertEqual(sampler.validate_seed(record, 0, years), record)
+                    record["careers"][-1][field] = (
+                        [limit + 1] if field == "debtClear" else limit + 1
+                    )
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        sampler.validate_seed(record, 0, years)
+
+    def test_repeated_sigterm_during_checkpoint_restores_previous_handler(self):
+        first = seed_record(0)
+        first["careers"][0]["debtClear"] = [360]
+        self.make_driver({0: {"record": first}, 1: {"mode": "sigterm"}})
+        original_checkpoint = sampler.checkpoint
+        cleanup_signals = []
+
+        def checkpoint_with_second_signal(output, summary, careers):
+            if summary["outcome"] == "interrupted":
+                self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+                cleanup_signals.append(signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)
+            return original_checkpoint(output, summary, careers)
+
+        def previous_handler(_signum, _frame):
+            self.fail("The previous handler must not run during sampling")
+
+        previous = signal.signal(signal.SIGTERM, previous_handler)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        args = [
+            str(SAMPLER),
+            "--seed-driver",
+            str(self.driver),
+            "--output",
+            str(self.output),
+            "--years",
+            "40",
+            "--max-seeds",
+            "2",
+            "--target-debts",
+            "3",
+        ]
+        with (
+            mock.patch.object(sys, "argv", args),
+            mock.patch.object(sampler, "checkpoint", checkpoint_with_second_signal),
+        ):
+            self.assertEqual(sampler.main(), 130)
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous_handler)
+        self.assertEqual(cleanup_signals, [signal.SIGTERM])
+        summary = self.read_summary()
+        self.assertEqual(summary["outcome"], "interrupted")
+        self.assertEqual(summary["completedSeeds"], 1)
+        self.assertEqual(summary["actualDebts"], 1)
+        self.assertEqual(summary["nextSeedIndex"], 1)
+        self.assertEqual(self.calls(), [[40, 0], [40, 1]])
+        self.assertIn("Outcome: interrupted", (self.output / "report.md").read_text())
 
 
 if __name__ == "__main__":
