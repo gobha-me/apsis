@@ -601,8 +601,6 @@ class RescueDebtCliTests(unittest.TestCase):
                 self.assertEqual(list(output.glob("seed-*.json")), [])
                 self.assertIn(diagnostic, result.stderr)
 
-
-
     def test_debt_durations_accept_exact_horizon_and_reject_one_day_beyond(self):
         for years in (1, 40):
             limit = years * 360
