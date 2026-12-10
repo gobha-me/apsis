@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace {
 using namespace test;
@@ -84,14 +85,44 @@ int main() {
       near(value.at("jumpCharges"), expected.charges, active, "jump charges");
       require(value.at("jumpCount") == expected.charges,
               "Jump counts compare exactly, without epsilon");
-      near(value.at("acceleration"), 240 / expected.mass, active,
+      near(value.at("acceleration"), 240 / 61.8, active,
            "scenario acceleration");
-      near(value.at("range"), 100 / expected.mass, active, "scenario range");
+      near(value.at("range"), 100 / 61.8, active, "scenario range");
       require(value.at("power") == performance.at("power"),
               "Loading does not change the installed power modes");
     }
     require(performance.at("currentMass") == scenarios.at("current").at("mass"),
             "The top-level current mass identifies the current scenario");
+  });
+
+  suite.run("cargo and each fuel load leave space performance invariant", [&] {
+    struct LoadTest {
+      const char *name;
+      std::optional<double> LoadFractions::*fraction;
+      double other_mass;
+      double capacity_mass;
+    };
+    for (const auto &test : std::array{
+             LoadTest{"cargo", &LoadFractions::cargo, 4.5, 20},
+             LoadTest{"jump fuel", &LoadFractions::jumpFuel, 4, 0.5},
+             LoadTest{"sublight fuel", &LoadFractions::sublightFuel, 0.5, 4}}) {
+      for (const double fraction : {0.0, 0.5, 1.0}) {
+        const auto context = std::string(test.name) + " at " + std::to_string(fraction);
+        LoadFractions loads;
+        loads.*test.fraction = fraction;
+        const auto report = perf(wren, active, schema, loads);
+        require(report.at("pass") == true, "The Wren must accept " + context);
+        const auto &performance = report.at("data").at("performance");
+        near(performance.at("dryMass"), 61.8, active, "Wren dry mass");
+        near(performance.at("currentMass"),
+             61.8 + test.other_mass + test.capacity_mass * fraction, active,
+             "Wren loaded mass with " + context);
+        near(performance.at("acceleration"), 240 / 61.8, active,
+             "current acceleration with " + context);
+        near(performance.at("range"), 100 / 61.8, active,
+             "current range with " + context);
+      }
+    }
   });
 
   suite.run(
@@ -274,6 +305,29 @@ int main() {
     }
   });
 
+  suite.run("positive loaded mass cannot mask zero dry mass in space", [&] {
+    auto data = active.data();
+    data["formulas"]["dryMass"] = 0;
+    const auto check = [&](const RulesSnapshot &policy, std::string_view metric) {
+      const auto imported = import_definition(wren, policy, schema);
+      require(imported.ok() &&
+                  imported.value->definition.at("derived").at("dryMass") == 0 &&
+                  imported.value->definition.at("derived").at("currentMass") > 0,
+              "The fitted Wren still carries fuel under the zero dry-mass rule");
+      const auto report = perf(wren, policy, schema);
+      rejected_formula(report);
+      const auto &error = finding(report, "formula_error");
+      require(error.at("path") == "/formulas/" + std::string(metric) &&
+                  error.at("details").at("denominator") == 0 &&
+                  error.at("details").at("outputPath") ==
+                      "/performance/scenarios/current/" + std::string(metric),
+              "The space metric must report its own zero-mass division");
+    };
+    check(replacement(data, schema), "acceleration");
+    data["formulas"]["acceleration"] = "thrust";
+    check(replacement(data, schema), "range");
+  });
+
   suite.run("an F20 operand does not hide an independent formula failure", [&] {
     auto data = active.data();
     data["formulas"]["acceleration"] =
@@ -341,8 +395,14 @@ int main() {
              "unloaded parent retains child load mass");
         near(performance.at("carriedLoadMass"), 0.5, active,
              "parent override does not empty child fuel");
+        near(performance.at("acceleration"), 240 / 128.95, active,
+             "carrier acceleration includes carried dry mass");
+        near(performance.at("range"), 150 / 128.95, active,
+             "carrier range includes carried dry mass");
         const auto &child = carried[0].at("performance");
         near(child.at("currentMass"), 8.75, active, "child current mass");
+        near(child.at("acceleration"), 18 / 8.25, active,
+             "child acceleration uses its own dry mass");
         near(child.at("sublight").at("currentBurnSeconds"), 500, active,
              "child fuel is still full");
         const auto &item = finding(report, "no_cargo");
@@ -354,6 +414,139 @@ int main() {
                 "Nested diagnostics retain severity and blueprint/output "
                 "locations");
       });
+
+  suite.run("carried hold performance counts actual mezzanine floors", [&] {
+    const auto imported =
+        import_definition(fixture("kestrel-tender"), active, schema);
+    require(imported.ok(), "The Kestrel fixture must import with active rules");
+    auto carrier = imported.value->definition.at("blueprint");
+    auto &berth = carrier.at("decks").at(1).at("modules").at(10);
+    require(berth.at("id") == 22 && berth.at("craft").at("name") == "Skiff",
+            "The fixture must have the Skiff in berth 22");
+    auto &skiff = berth.at("craft");
+    const auto ladder_id = skiff.at("nextId").get<int>();
+    skiff.at("decks").at(0).at("modules").push_back(
+        {{"id", ladder_id}, {"type", "ladder"}, {"x", 13}, {"y", 10}, {"r", 0}});
+
+    Json mezzanine = Json::object();
+    for (int x = 12; x <= 14; ++x)
+      for (int y = 8; y <= 12; ++y)
+        mezzanine[std::to_string(x) + "," + std::to_string(y)] = true;
+    mezzanine.erase("14,9");
+    skiff.at("decks").push_back(
+        {{"name", "Cargo mezzanine"},
+         {"floors", mezzanine},
+         {"modules", Json::array({{{"id", ladder_id + 1}, {"type", "ladder"},
+                                   {"x", 13}, {"y", 10}, {"r", 0}},
+                                  {{"id", ladder_id + 2}, {"type", "cargo"},
+                                   {"x", 12}, {"y", 11}, {"r", 1}}})}});
+    skiff["nextId"] = ladder_id + 3;
+    skiff["holds"] = Json::array({{{"x", 13}, {"y", 9}, {"w", 2}, {"h", 2},
+                                    {"firstDeck", 0}, {"lastDeck", 1}}});
+    skiff.at("loads").at("cargo") = 0.5;
+    skiff.at("loads").at("sublightFuel") = 0.5;
+
+    const LoadFractions parent_override{.cargo = 0.75};
+    // Fixed geometry adds 14 floor cells, two ladders and one cargo module
+    // to the stock Skiff: 14 * 0.15 + 2 * 0.2 + 3 = 5.5 t of dry mass.
+    constexpr double child_dry = 8.25 + 5.5;
+    constexpr double parent_dry = 128.95 + 5.5;
+    for (const double fraction : {0.0, 0.5, 1.0}) {
+      skiff.at("loads").at("cargo") = fraction;
+      skiff.at("loads").at("sublightFuel") = fraction;
+      const auto loaded = perf(carrier.dump(), active, schema, parent_override);
+      require(loaded.at("pass") == true, "Authored child loads must be valid");
+      const auto &performance = loaded.at("data").at("performance");
+      const auto &child = performance.at("carriedCraft").at(0).at("performance");
+      const double child_load = (10 + 0.5) * fraction;
+      near(child.at("dryMass"), child_dry, active, "fixed child dry mass");
+      near(performance.at("dryMass"), parent_dry, active, "fixed carrier dry mass");
+      near(child.at("currentMass"), child_dry + child_load, active,
+           "authored child loaded mass");
+      near(performance.at("carriedLoadMass"), child_load, active,
+           "carrier reports the authored child load");
+      // Parent cargo is 75% of 50 t; jump and sublight fuel remain full.
+      near(performance.at("currentMass"), parent_dry + 37.5 + 1 + 4 + child_load,
+           active, "carrier loaded mass changes with child loads");
+      for (const char *name : {"current", "empty", "half", "full"}) {
+        const auto &parent_scenario = performance.at("scenarios").at(name);
+        const auto &child_scenario = child.at("scenarios").at(name);
+        near(parent_scenario.at("range"), 150 / parent_dry, active,
+             "carrier range excludes all load mass");
+        near(parent_scenario.at("acceleration"), 240 / parent_dry, active,
+             "carrier space acceleration excludes all load mass");
+        near(child_scenario.at("acceleration"), 18 / child_dry, active,
+             "child space acceleration excludes all load mass");
+      }
+    }
+    skiff.at("loads").at("cargo") = 0.5;
+    skiff.at("loads").at("sublightFuel") = 0.5;
+    const auto before = perf(carrier.dump(), active, schema, parent_override);
+    auto &upper_floors = skiff.at("decks").at(1).at("floors");
+    upper_floors.erase("14,10");
+    const auto after = perf(carrier.dump(), active, schema, parent_override);
+    for (const Json *report : {&before, &after}) {
+      const auto &data = report->at("data");
+      require(report->at("pass") == true && data.at("structuralPass") == true,
+              "The carried hold must have a usable ladder and an open column: " +
+                  report->at("issues").dump());
+      const auto &definition = data.at("definition");
+      const auto &blueprint = definition.at("blueprint");
+      const auto &normalized =
+          blueprint.at("decks").at(1).at("modules").at(10).at("craft");
+      require(blueprint.at("loads").at("cargo") == 0.75 &&
+                  normalized.at("holds") == skiff.at("holds") &&
+                  normalized.at("loads") == skiff.at("loads"),
+              "The parent load override preserves the child's hold and loads");
+      const auto &performance = data.at("performance");
+      const auto &child = performance.at("carriedCraft").at(0).at("performance");
+      near(child.at("cargoMass"), 5.0, active, "one half-loaded cargo module");
+      near(child.at("sublightFuelMass"), 0.25, active, "child propellant");
+      near(performance.at("carriedLoadMass"), 5.25, active,
+           "parent counts the child's cargo and propellant once");
+    }
+    const auto &before_totals = before.at("data").at("definition").at("derived");
+    const auto &after_totals = after.at("data").at("definition").at("derived");
+    const auto &floor = active.data().at("floor");
+    for (const char *key : {"dryMass", "currentMass"}) {
+      near(after_totals.at(key),
+           before_totals.at(key).get<double>() - floor.at("mass").get<double>(),
+           active, key);
+      const auto &before_child = before_totals.at("carriedCraft").at(0);
+      const auto &after_child = after_totals.at("carriedCraft").at(0);
+      near(after_child.at(key),
+           before_child.at(key).get<double>() - floor.at("mass").get<double>(),
+           active, key);
+    }
+    for (const char *key : {"cost", "carriedCost"})
+      near(after_totals.at(key),
+           before_totals.at(key).get<double>() - floor.at("cost").get<double>(),
+           active, key);
+
+    upper_floors["14,9"] = true;
+    upper_floors["14,10"] = true;
+    auto warning_rules = active.data();
+    warning_rules["validation"]["checks"]["invalid_blueprint"]["severity"] =
+        "warning";
+    const auto warning = replacement(warning_rules, schema);
+    const auto sealed = perf(carrier.dump(), warning, schema, parent_override);
+    const auto &data = sealed.at("data");
+    require(sealed.at("status") == "FAIL" && sealed.at("pass") == false &&
+                data.is_object() && data.at("structuralPass") == false &&
+                data.at("ready") == false &&
+                data.at("performance").at("carriedCraft").size() == 1,
+            "A sealed carried hold fails readiness while totals stay inspectable");
+    const auto &issues = sealed.at("issues");
+    require(std::none_of(issues.begin(), issues.end(), [](const Json &item) {
+              return item.at("severity") == "error";
+            }),
+            "The hold warning must block readiness without another error");
+    const auto &item = finding(sealed, "hold_open_column");
+    require(item.at("severity") == "warning" &&
+                item.at("path") == "/blueprint/decks/1/modules/10/craft/holds/0" &&
+                !item.at("message").get<std::string>().empty(),
+            "Performance preserves the configured severity and nested hold path");
+  });
 
   suite.run("a child-specific F10 failure rejects the containing design", [&] {
     auto data = active.data();

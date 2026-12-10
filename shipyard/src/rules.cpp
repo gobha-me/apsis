@@ -241,7 +241,8 @@ void check_semantics(const Json& r, std::vector<Issue>& issues) {
 } // namespace
 
 Result<RulesSnapshot> load_rules(std::string_view bytes, const SchemaSet& schemas, InputLimits limits) {
-    auto parsed = parse_json(bytes, limits);
+    detail::RoundedFractions rounded_fractions;
+    auto parsed = detail::parse_json_with_rounded_fractions(bytes, limits, rounded_fractions);
     if (!parsed.ok()) return {std::nullopt, std::move(parsed.issues)};
     std::vector<Issue> issues;
     try {
@@ -257,6 +258,12 @@ Result<RulesSnapshot> load_rules(std::string_view bytes, const SchemaSet& schema
         if (!issues.empty()) return {std::nullopt, std::move(issues)};
         issues = schemas.validate(r, "apsis-ship-rules-v4");
         if (!issues.empty()) return {std::nullopt, std::move(issues)};
+        if (const auto holds = r.find("holds"); holds != r.end() &&
+            std::binary_search(rounded_fractions.begin(), rounded_fractions.end(),
+                               &holds->at("minDecks"), std::less<const Json*>{})) {
+            return {std::nullopt, {detail::error("schema_error", "Value does not match the schema constant.",
+                                                  "/holds/minDecks")}};
+        }
         check_semantics(*parsed.value, issues);
         sort_issues(issues);
         if (!issues.empty()) return {std::nullopt, std::move(issues)};

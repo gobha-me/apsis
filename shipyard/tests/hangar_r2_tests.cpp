@@ -16,8 +16,8 @@ Json canonical(std::string_view stem, const RulesSnapshot &active,
 }
 
 RulesSnapshot with_hangar_limits(const RulesSnapshot &active,
-                                 const SchemaSet &schema, int width,
-                                 int length) {
+                                 const SchemaSet &schema, double width,
+                                 double length) {
   auto changed = active.data();
   bool found = false;
   for (auto &part : changed["parts"]) {
@@ -51,10 +51,11 @@ const Json &find_issue(const Json &report, std::string_view code) {
 }
 
 void check_envelope(const Json &report, int visitor_width, int visitor_length,
-                    int hangar_width, int hangar_length, bool definite) {
+                    double hangar_width, double hangar_length,
+                    std::string_view severity = "error") {
   require(report.at("operation") == "dock" &&
               report.at("status") == "FAIL" && report.at("pass") == false,
-          "a definite size failure or unresolved rotation must block docking");
+          "exceeding both cardinal hangar envelopes must block docking");
   const auto &data = report.at("data");
   require(data.is_object() && data.at("target").at("kind") == "hangar" &&
               data.at("target").at("deck") == 1 &&
@@ -75,33 +76,14 @@ void check_envelope(const Json &report, int visitor_width, int visitor_length,
           "reported dimensions must come from the imported hull and active rules");
   require(!has_issue(report, "dock_hangar_deck_limit"),
           "the width/length case must stay within the independent deck cap");
-  if (definite) {
-    require(hangar.at("widthLengthFit") == false &&
-                data.at("pending") == false &&
-                !has_issue(report, "pending_F19"),
-            "rotation-proof oversize must be definite without pending F19");
-    const auto &item = find_issue(report, "dock_hangar_size_limit");
-    require(item.at("severity") == "error" &&
-                item.at("path") == "/visitor/blueprint/decks" &&
-                !item.at("message").get<std::string>().empty(),
-            "definite oversize must expose a readable structured size error");
-  } else {
-    require(hangar.at("widthLengthFit").is_null() &&
-                data.at("pending") == true &&
-                !has_issue(report, "dock_hangar_size_limit"),
-            "an envelope without a rotation-proof rejection must stay unknown");
-    const auto &item = find_issue(report, "pending_F19");
-    require(item.at("severity") == "warning" &&
-                item.at("path") == "/visitor/blueprint/decks" &&
-                item.at("details").at("finding") == "F19" &&
-                !item.at("message").get<std::string>().empty(),
-            "unresolved rotation must retain the documented pending finding");
-    require(std::none_of(report.at("issues").begin(),
-                         report.at("issues").end(), [](const Json &item) {
-                           return item.at("severity") == "error";
-                         }),
-            "the isolated pending case must not acquire a definite rejection");
-  }
+  require(hangar.at("widthLengthFit") == false &&
+              data.at("pending") == false && !has_issue(report, "pending_F19"),
+          "Luna cardinal-only facings reject every failed orthogonal envelope");
+  const auto &item = find_issue(report, "dock_hangar_size_limit");
+  require(item.at("severity") == severity &&
+              item.at("path") == "/visitor/blueprint/decks" &&
+              !item.at("message").get<std::string>().empty(),
+          "oversize retains its readable finding and configured severity");
 }
 } // namespace
 
@@ -121,13 +103,11 @@ int main() {
   Suite suite;
 
   const auto check = [&](const Json &visitor, int visitor_width,
-                         int visitor_length, int width, int length,
-                         bool definite) {
+                         int visitor_length, int width, int length) {
     const auto configured = with_hangar_limits(active, schema, width, length);
     const auto report = dock(anchorage.dump(), 1, 15, visitor.dump(), configured,
                              schema, options);
-    check_envelope(report, visitor_width, visitor_length, width, length,
-                   definite);
+    check_envelope(report, visitor_width, visitor_length, width, length);
   };
 
   const auto check_diagonal = [&](double length, double epsilon,
@@ -152,18 +132,15 @@ int main() {
                 hangar.at("maxLengthM") == length &&
                 hangar.at("deckCountFits") == true,
             "diagonal checks must use the real visitor and fractional rules");
-    require(definite ? hangar.at("widthLengthFit") == false
-                     : hangar.at("widthLengthFit").is_null(),
-            "only diagonal excess beyond epsilon can decide the size fit");
-    require(has_issue(report, "dock_hangar_size_limit") == definite &&
-                has_issue(report, "pending_F19") == !definite &&
-                data.at("pending") == !definite,
-            "diagonal equality within epsilon must stay pending without a size error");
-    const auto &item = find_issue(
-        report, definite ? "dock_hangar_size_limit" : "pending_F19");
-    require(item.at("severity") == (definite ? "error" : "warning") &&
+    require(hangar.at("widthLengthFit") == false,
+            "A 2 x 10 visitor exceeds both cardinal facings of 6 x under-10");
+    require(has_issue(report, "dock_hangar_size_limit") &&
+                !has_issue(report, "pending_F19") && data.at("pending") == false,
+            "Diagonal equality and epsilon no longer change cardinal rejection");
+    const auto &item = find_issue(report, "dock_hangar_size_limit");
+    require(item.at("severity") == "error" &&
                 item.at("path") == "/visitor/blueprint/decks",
-            "diagonal outcomes must retain their structured public finding");
+            "Cardinal outcomes retain their structured public finding");
   };
 
   suite.run("D09 exact unrotated Skiff equality fits the 6 x 10 hangar", [&] {
@@ -182,19 +159,30 @@ int main() {
             "exact unrotated equality must fit without pending F19 or a size error");
   });
 
+  suite.run("Luna exact swapped equality is a permitted cardinal fit", [&] {
+    const auto configured = with_hangar_limits(active, schema, 10, 6);
+    const auto report = dock(anchorage.dump(), 1, 15, skiff.dump(), configured, schema, options);
+    const auto &hangar = report.at("data").at("hangar");
+    require(report.at("pass") == true && hangar.at("widthLengthFit") == true &&
+                hangar.at("visitorWidthM") == 6 && hangar.at("visitorLengthM") == 10 &&
+                hangar.at("maxWidthM") == 10 && hangar.at("maxLengthM") == 6 &&
+                report.at("data").at("pending") == false && !has_issue(report, "pending_F19"),
+            "Luna, under owner delegation 2026-11-23: inclusive swapped extent equality passes");
+  });
+
   const double epsilon = active.data().at("numeric").at("epsilon").get<double>();
-  suite.run("diagonal exact equality remains pending with active epsilon", [&] {
+  suite.run("diagonal exact equality rejects under cardinal facings with active epsilon", [&] {
     check_diagonal(8.0, epsilon, false);
   });
 
-  suite.run("diagonal excess within active epsilon remains pending", [&] {
+  suite.run("diagonal excess within active epsilon rejects under cardinal facings", [&] {
     check_diagonal(7.9999999, epsilon, false);
   });
 
   suite.run("the same diagonal excess rejects beyond a smaller active epsilon",
             [&] { check_diagonal(7.9999999, 1e-8, true); });
 
-  suite.run("E03 diagonal excess equal to epsilon remains pending", [&] {
+  suite.run("E03 diagonal excess equal to epsilon rejects under cardinal facings", [&] {
     const double diagonal = std::hypot(6.0, 7.9999999);
     const double boundary_epsilon = 10.0 - diagonal;
     require(boundary_epsilon > 0.0 && diagonal + boundary_epsilon == 10.0,
@@ -251,36 +239,174 @@ int main() {
     // The historical swapped comparisons are false / true (34 <= 10,
     // 20 <= 40); the current unrotated comparisons are also false / true.
     // Either && -> || fault would incorrectly avoid this definite rejection.
-    check(wren, 20, 34, 10, 40, true);
+    check(wren, 20, 34, 10, 40);
   });
 
   suite.run("canonical Wren exceeds the real 10 x 18 m hangar", [&] {
-    check(wren, 20, 34, 10, 18, true);
+    check(wren, 20, 34, 10, 18);
   });
 
-  suite.run("Skiff 6 x 10 in 8 x 8 has no rotation-proof rejection", [&] {
-    check(skiff, 6, 10, 8, 8, false);
+  suite.run("Skiff 6 x 10 in 8 x 8 exceeds both cardinal facings", [&] {
+    check(skiff, 6, 10, 8, 8);
   });
 
-  suite.run("minimum-side equality leaves Skiff rotation pending", [&] {
-    check(skiff, 6, 10, 6, 9, false);
+  suite.run("minimum-side equality rejects Skiff cardinal fit", [&] {
+    check(skiff, 6, 10, 6, 9);
   });
 
   suite.run("minimum-side excess rejects even below the hangar diagonal", [&] {
-    check(skiff, 6, 10, 5, 9, true);
+    check(skiff, 6, 10, 5, 9);
   });
 
-  suite.run("2 x 10 in 9 x 9 may fit diagonally and remains pending", [&] {
-    check(thin, 2, 10, 9, 9, false);
+  suite.run("2 x 10 in 9 x 9 only fits obliquely and rejects under cardinal facings", [&] {
+    check(thin, 2, 10, 9, 9);
   });
 
-  suite.run("hangar diagonal equality cannot prove a size rejection", [&] {
-    // hypot(6, 8) is exactly 10: the documented comparison is strict.
-    check(thin, 2, 10, 6, 8, false);
+  suite.run("warning severity still requires a cardinal fit for docking", [&] {
+    const auto dock_with_warning = [&](int width, int length) {
+      auto changed = with_hangar_limits(active, schema, width, length).data();
+      changed["validation"]["checks"]["docking"]["severity"] = "warning";
+      const auto configured = load_rules(changed.dump(), schema);
+      require(configured.ok(), "warning docking severity must load");
+      return dock(anchorage.dump(), 1, 15, thin.dump(), *configured.value,
+                  schema, options);
+    };
+
+    const auto exact_fit = dock_with_warning(10, 2);
+    const auto &data = exact_fit.at("data");
+    const auto &hangar = data.at("hangar");
+    require(hangar.at("visitorWidthM") == 2 &&
+                hangar.at("visitorLengthM") == 10 &&
+                hangar.at("maxWidthM") == 10 && hangar.at("maxLengthM") == 2,
+            "the control must exactly equal the swapped cardinal limits");
+    require(exact_fit.at("status") == "PASS" && exact_fit.at("pass") == true &&
+                hangar.at("widthLengthFit") == true &&
+                hangar.at("deckCountFits") == true &&
+                data.at("pending") == false &&
+                !has_issue(exact_fit, "dock_hangar_size_limit"),
+            "an exact cardinal fit must still certify under warning severity");
+
+    check_envelope(dock_with_warning(9, 9), 2, 10, 9, 9, "warning");
+  });
+
+  suite.run("hangar size rejection preserves independent F21 alignment", [&] {
+    auto changed = with_hangar_limits(active, schema, 6, 9).data();
+    changed["validation"]["checks"]["docking"]["severity"] = "warning";
+    const auto configured = load_rules(changed.dump(), schema);
+    require(configured.ok(), "warning docking severity must load");
+
+    const auto without_matching = dock(anchorage.dump(), 1, 15, skiff.dump(),
+                                       *configured.value, schema, options);
+    check_envelope(without_matching, 6, 10, 6, 9, "warning");
+    require(!has_issue(without_matching, "pending_F21"),
+            "the oversize report must omit F21 when matching is disabled");
+
+    auto matching_options = options;
+    matching_options.matchingAirlock = true;
+    const auto with_matching = dock(anchorage.dump(), 1, 15, skiff.dump(),
+                                    *configured.value, schema, matching_options);
+    const auto &data = with_matching.at("data");
+    require(with_matching.at("status") == "FAIL" &&
+                with_matching.at("pass") == false && data.at("pending") == true,
+            "the oversize visitor must remain uncertified with alignment pending");
+    require(data.at("hangar") == without_matching.at("data").at("hangar") &&
+                find_issue(with_matching, "dock_hangar_size_limit") ==
+                    find_issue(without_matching, "dock_hangar_size_limit") &&
+                !has_issue(with_matching, "pending_F19"),
+            "pending alignment must preserve the measured cardinal size warning");
+    const auto &matching = data.at("checks").at("c");
+    const auto &pending = find_issue(with_matching, "pending_F21");
+    require(matching.at("enabled") == true &&
+                matching.at("status") == "PENDING" &&
+                pending.at("severity") == "warning" &&
+                pending.at("path") == "/visitor/blueprint/decks" &&
+                pending.at("details") == Json{{"finding", "F21"}, {"check", "c"}},
+            "the compatible airlock must retain the structured F21 finding");
+  });
+
+  suite.run("warning severity still enforces the independent visitor deck cap",
+            [&] {
+    auto ship = skiff.at("blueprint");
+    const auto ladder = add_module(ship, "ladder", 13, 10);
+    ship["decks"].push_back(
+        {{"name", "Linked upper deck"},
+         {"floors", {{"13,10", true}}},
+         {"modules", Json::array({{{"id", ladder + 1},
+                                   {"type", "ladder"},
+                                   {"x", 13},
+                                   {"y", 10},
+                                   {"r", 0}}})}});
+    ship["nextId"] = ladder + 2;
+    require(validate(ship.dump(), active, schema).at("pass") == true,
+            "the visitor must have valid paired ladders and structure");
+
+    auto changed = with_hangar_limits(active, schema, 10, 6).data();
+    changed["validation"]["checks"]["docking"]["severity"] = "warning";
+    for (const int cap : {2, 1}) {
+      for (auto &part : changed["parts"])
+        if (part.at("id") == "stationHangar")
+          part["docking"]["maxDecks"] = cap;
+      const auto configured = load_rules(changed.dump(), schema);
+      require(configured.ok(), "warning docking severity and deck cap must load");
+      const auto report = dock(anchorage.dump(), 1, 15, ship.dump(),
+                               *configured.value, schema, options);
+      const auto &data = report.at("data");
+      const auto &hangar = data.at("hangar");
+      const bool fits = cap == 2;
+      require(hangar.at("visitorWidthM") == 6 &&
+                  hangar.at("visitorLengthM") == 10 &&
+                  hangar.at("maxWidthM") == 10 &&
+                  hangar.at("maxLengthM") == 6 &&
+                  hangar.at("widthLengthFit") == true &&
+                  !has_issue(report, "dock_hangar_size_limit"),
+              "the visitor must exactly fit the swapped envelope at both caps");
+      require(hangar.at("visitorDeckCount") == 2 &&
+                  hangar.at("maxDecks") == cap &&
+                  hangar.at("deckCountFits") == fits &&
+                  has_issue(report, "dock_hangar_deck_limit") == !fits &&
+                  report.at("status") == (fits ? "PASS" : "FAIL") &&
+                  report.at("pass") == fits && data.at("pending") == false,
+              "at-cap docking must certify and warning-only over-cap docking must fail");
+      if (!fits) {
+        const auto &item = find_issue(report, "dock_hangar_deck_limit");
+        require(item.at("severity") == "warning" &&
+                    item.at("path") == "/visitor/blueprint/decks" &&
+                    item.at("details") == Json{{"actual", 2}, {"maximum", 1}} &&
+                    std::none_of(report.at("issues").begin(),
+                                 report.at("issues").end(), [](const Json &issue) {
+                                   return issue.at("severity") == "error";
+                                 }),
+                "the over-cap failure must report the measured deck warning");
+      }
+    }
+  });
+
+  suite.run("each swapped hangar side uses its exact limit", [&] {
+    const double deficit = epsilon / 2;
+    require(10.0 - deficit < 10.0 && 6.0 - deficit < 6.0,
+            "the deficits must be representable on both swapped sides");
+    for (const auto &[width, length] :
+         {std::pair{10.0 - deficit, 6.0}, std::pair{10.0, 6.0 - deficit}}) {
+      const auto configured = with_hangar_limits(active, schema, width, length);
+      const auto report = dock(anchorage.dump(), 1, 15, skiff.dump(), configured,
+                               schema, options);
+      check_envelope(report, 6, 10, width, length);
+      const auto &item = find_issue(report, "dock_hangar_size_limit");
+      require(item.at("details") == Json{{"visitorWidthM", 6},
+                                          {"visitorLengthM", 10},
+                                          {"maxWidthM", width},
+                                          {"maxLengthM", length}},
+              "size diagnostics must report the exact rule-sourced bounds");
+    }
+  });
+
+  suite.run("hangar diagonal equality still rejects cardinal docking", [&] {
+    // The diagonal is exactly 10 m, but both cardinal facings exceed a limit.
+    check(thin, 2, 10, 6, 8);
   });
 
   suite.run("a visitor longer than the hangar diagonal is definitely too large",
-            [&] { check(thin, 2, 10, 6, 7, true); });
+            [&] { check(thin, 2, 10, 6, 7); });
 
   return suite.finish();
 }

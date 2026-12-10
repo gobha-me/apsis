@@ -3,22 +3,15 @@
 #include "perf_calculation.hpp"
 #include "validator_internal.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
 
 namespace apsis::shipyard {
 namespace {
-bool has_errors(const std::vector<Issue>& issues) {
-    return std::any_of(issues.begin(), issues.end(), [](const Issue& issue) {
-        return issue.severity == "error";
-    });
-}
-
 Json envelope(const RulesSnapshot& rules, std::vector<Issue> issues, Json data) {
     sort_issues(issues);
-    const bool pass = !has_errors(issues);
+    const bool pass = !detail::has_validation_failures(issues);
     return {{"schema", "apsis-shipyard-result-v1"}, {"operation", "perf"},
         {"status", pass ? "PASS" : "FAIL"}, {"pass", pass},
         {"rulesVersion", rules.version()}, {"rulesSha256", rules.sha256()},
@@ -62,7 +55,7 @@ Json perf(std::string_view bytes, const RulesSnapshot& rules,
     override_load("cargo", loads.cargo);
     override_load("jumpFuel", loads.jumpFuel);
     override_load("sublightFuel", loads.sublightFuel);
-    if (has_errors(issues)) return envelope(rules, std::move(issues), nullptr);
+    if (detail::has_validation_failures(issues)) return envelope(rules, std::move(issues), nullptr);
 
     detail::CarriedTotals carried_totals;
     auto imported = detail::import_for_validation(bytes, rules, schemas, limits, overrides, &carried_totals);
@@ -70,15 +63,15 @@ Json perf(std::string_view bytes, const RulesSnapshot& rules,
     auto definition = std::move(imported.value->definition);
     issues = std::move(imported.issues);
     auto structure = detail::inspect_structure(definition.at("blueprint"), rules);
-    const bool structural_pass = !has_errors(structure.issues);
+    const bool structural_pass = !detail::has_validation_failures(structure.issues);
     const auto append = [&](const std::vector<Issue>& additions) {
-        const Issue* truncated = nullptr;
+        const Issue* terminal = nullptr;
         for (const auto& issue : additions) {
-            if (issue.code == "issues_truncated") truncated = &issue;
+            if (detail::terminal_structure_issue(issue)) terminal = &issue;
             else detail::add_issue(issues, issue);
         }
-        if (truncated) {
-            detail::add_issue(issues, *truncated);
+        if (terminal) {
+            detail::append_terminal_structure_issue(issues, *terminal);
             throw detail::IssueLimitReached{};
         }
     };
@@ -93,7 +86,7 @@ Json perf(std::string_view bytes, const RulesSnapshot& rules,
     }
     if (!calculated.ok()) return envelope(rules, std::move(issues), nullptr);
     auto performance = std::move(*calculated.value);
-    const bool ready = !has_errors(issues);
+    const bool ready = !detail::has_validation_failures(issues);
     const double jump_margin = performance.at("power").at("marginJump");
     const auto& jump = performance.at("jump");
     const bool jump_ready = ready && !jump.at("driveCosts").empty() &&

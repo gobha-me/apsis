@@ -36,7 +36,7 @@ vendored utf8proc, without Unicode normalization; generic schema, deck and note
 lengths remain scalar-based. Decision: **Luna, under owner delegation 2026-11-23**.
 The shipyard does not enforce player affordability. Ports have no size envelope;
 hangars retain their rule-defined dimensions and deck count. Port F03 alignment
-uses same-deck orthogonal centre distance. Hangar rotation remains pending F19.
+uses same-deck orthogonal centre distance. Docking uses the four right-angle facings.
 
 Include `<apsis/shipyard/validator.hpp>` for the public operations:
 
@@ -59,7 +59,7 @@ at most one cell along a single axis. Docking reads the port-only
 `docking.alignment` policy from the loaded rules. The schema fixes the same-deck,
 single-axis one-cell convention, which also applies to older v4 snapshots
 without the policy. Hangar check (c) reports `pending_F21` for an eligible
-airlock, independently of F19 rotation handling.
+airlock, independently of the cardinal-only F19 envelope fit.
 See CONTRACT.md for complete check and diagnostic semantics.
 
 Include `<apsis/shipyard/perf.hpp>` for performance and blank authoring sources:
@@ -95,3 +95,8 @@ Include `<apsis/shipyard/render.hpp>` for the headless CPU renderer. Its
 per-deck PNGs, `stack.png`, a hashed manifest, and a deterministic stack ZIP.
 See [RENDERING.md](RENDERING.md) for the public API, exact pixel/manifest contract,
 operational bounds, and independent-test surface. CLI/HTTP adapters remain #52.
+
+Multi-deck holds and orthogonal docking follow the final decisions of
+Luna, under owner delegation 2026-11-23. See [HOLDS.md](HOLDS.md) for the
+optional rectangle/span records, ladder access, catwalk/open-column and
+hangar boundaries, cargo interfaces, span labels and material accounting.
