@@ -122,6 +122,62 @@ class ReportPlanningTests(unittest.TestCase):
         with self.assertRaises(report.ReportError):
             report.strict_json('{"a":1,"a":2}')
 
+    def test_equivalent_numeric_axis_values_rejected_before_output_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for index, values in enumerate(
+                ("[1,1.0]", "[0,-0.0]", "[1e0,1]", "[1.5,1.50]")
+            ):
+                with (
+                    self.subTest(values=values),
+                    redirect_stderr(io.StringIO()) as errors,
+                ):
+                    output = Path(directory) / f"plan-{index}"
+                    result = report.main(
+                        [
+                            str(SKIFF),
+                            "--axis",
+                            f"/blueprint/loads/cargo={values}",
+                            "--output",
+                            str(output),
+                            "--dry-run",
+                        ]
+                    )
+                    self.assertEqual(2, result)
+                    self.assertIn("duplicate values in an axis", errors.getvalue())
+                    self.assertFalse(output.exists())
+
+    def test_distinct_numeric_and_other_scalar_axis_values_remain_separate(self):
+        pointer = "/blueprint/loads/cargo"
+        axes = report.parse_axes(
+            [
+                f'{pointer}=[1,1.5,"1",true,0,false,null,9007199254740993,9007199254740992.0]'
+            ]
+        )
+        _, cases = report.plan([SKIFF], axes)
+        expected = [
+            1,
+            1.5,
+            "1",
+            True,
+            0,
+            False,
+            None,
+            9007199254740993,
+            9007199254740992.0,
+        ]
+        self.assertEqual(len(expected), len(cases))
+        self.assertEqual(
+            len(expected), len({case["candidateSha256"] for case in cases})
+        )
+        for case, value in zip(cases, expected, strict=True):
+            with self.subTest(value=value):
+                override = case["overrides"][pointer]
+                candidate = json.loads(case["input"])["blueprint"]["loads"]["cargo"]
+                self.assertIs(type(override), type(value))
+                self.assertEqual(value, override)
+                self.assertIs(type(candidate), type(value))
+                self.assertEqual(value, candidate)
+
     def test_pointer_escapes_and_raw_blueprint(self):
         source = {"a/b": {"~": 1}, "decks": [{"name": "deck"}]}
         target, key = report.location(source, "/a~1b/~0")
