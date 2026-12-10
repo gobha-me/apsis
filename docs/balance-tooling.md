@@ -84,8 +84,13 @@ edge case there. Each child has a configurable wall timeout (default 60 seconds)
 
 `manifest.json` records resolved core parameters, rule defaults, exact commands,
 matched inputs, source revision/dirty flag, SHA-256 of every `sim/src` file,
-adapter/controller source hashes, binary hash, and raw result hashes. Build from
-the recorded sources; hashes describe supplied evidence, not an attestation that
+adapter/controller source hashes, selected driver path, binary hash, and raw
+result hashes. Each campaign keeps a read-only executable copy under `driver/`,
+checks its bytes against the recorded digest, and uses that copy for every
+recorded command. Rebuilding the original binary does not change the campaign;
+if the copy cannot be made or its digest differs, the campaign fails without
+generating a report. Dry runs do not copy or require a driver. Build from the
+recorded sources; hashes describe supplied evidence, not an attestation that
 a binary was built from those sources. World parameters use compiled defaults
 from the hashed source. These checks do not independently verify simulation
 correctness or authenticate artifacts.
