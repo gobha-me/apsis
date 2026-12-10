@@ -206,6 +206,10 @@ class ReportPlanningTests(unittest.TestCase):
             run.assert_not_called()
             manifest = json.loads((output / "manifest.json").read_text())
             self.assertEqual("planned", manifest["status"])
+            self.assertEqual({output / "manifest.json"}, set(output.iterdir()))
+            self.assertEqual(str(RULES.resolve()), manifest["rules"])
+            self.assertEqual(manifest["rules"], manifest["command"][2])
+            self.assertEqual(report.digest(RULES.read_bytes()), manifest["rulesSha256"])
             self.assertNotIn("input", manifest["cases"][0])
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(
@@ -403,6 +407,66 @@ class ReportPlanningTests(unittest.TestCase):
             self.assertEqual({schema.name: report.digest(initial)}, manifest["schemas"])
             self.assertEqual(2, manifest["summary"]["structuralPass"])
 
+    def test_campaign_uses_manifest_rules_bytes_after_original_is_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rules = root / "active rules.json"
+            initial = RULES.read_bytes()
+            replacement = root / "updated-rules.json"
+            updated = initial + b"\n"
+            rules.write_bytes(initial)
+            replacement.write_bytes(updated)
+            driver = root / "adapter"
+            driver.write_bytes(b"fake test adapter")
+            output = root / "report"
+            observed = []
+            commands = []
+
+            def run_adapter(command, **kwargs):
+                commands.append(list(command))
+                actual = Path(command[2]).read_bytes()
+                observed.append(actual)
+                if len(observed) == 1:
+                    replacement.replace(rules)
+                result = response()
+                result["rulesSha256"] = report.digest(actual)
+                return subprocess.CompletedProcess(
+                    [], 0, json.dumps(result).encode(), b""
+                )
+
+            with (
+                patch.object(report.subprocess, "run", side_effect=run_adapter),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                status = report.main(
+                    [
+                        str(SKIFF),
+                        str(SKIFF),
+                        "--driver",
+                        str(driver),
+                        "--rules",
+                        str(rules),
+                        "--output",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(0, status, stderr.getvalue())
+            self.assertEqual(updated, rules.read_bytes())
+            self.assertEqual([initial, initial], observed)
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual("completed", manifest["status"])
+            self.assertEqual(str(rules.resolve()), manifest["rules"])
+            self.assertEqual(report.digest(initial), manifest["rulesSha256"])
+            self.assertEqual([manifest["command"]] * 2, commands)
+            self.assertNotEqual(manifest["rules"], manifest["command"][2])
+            self.assertFalse(Path(manifest["command"][2]).exists())
+            self.assertEqual(2, manifest["summary"]["structuralPass"])
+            self.assertEqual(
+                {"manifest.json", "results.json", "results.csv", "report.md"},
+                {path.name for path in output.iterdir()},
+            )
+
     def test_adapter_failures_record_failed_manifest(self):
         timeout = 1.25
         valid_stdout = json.dumps(response()).encode()
@@ -412,6 +476,15 @@ class ReportPlanningTests(unittest.TestCase):
                 "case 0: adapter exited 2: bad rules",
             ),
             (subprocess.CompletedProcess([], 0, b"not json", b""), "Expecting value"),
+            (
+                subprocess.CompletedProcess(
+                    [],
+                    0,
+                    json.dumps({**response(), "rulesSha256": "wrong"}).encode(),
+                    b"",
+                ),
+                "adapter result identity/status mismatch",
+            ),
             (
                 subprocess.TimeoutExpired("adapter", timeout),
                 f"timed out after {timeout} seconds",

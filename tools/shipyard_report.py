@@ -374,6 +374,7 @@ def execute(args) -> dict:
     if not cases:
         raise ReportError("at least one definition is required")
     rules_bytes = read_bytes(args.rules)
+    rules_path = args.rules.resolve()
     schema_directory = args.schemas.resolve()
     schema_bytes = {
         path.name: read_bytes(path)
@@ -387,7 +388,7 @@ def execute(args) -> dict:
         "schemaVersion": 1,
         "toolSha256": digest(Path(__file__).read_bytes()),
         "status": "planned",
-        "rules": str(args.rules.resolve()),
+        "rules": str(rules_path),
         "rulesSha256": digest(rules_bytes),
         "schemaDirectory": str(schema_directory),
         "schemas": {name: digest(data) for name, data in schema_bytes.items()},
@@ -399,7 +400,7 @@ def execute(args) -> dict:
         "command": [
             str(driver),
             str(schema_directory),
-            str(args.rules.resolve()),
+            str(rules_path),
         ],
         "cases": [
             {key: value for key, value in case.items() if key != "input"}
@@ -427,7 +428,13 @@ def execute(args) -> dict:
             schema_snapshot.mkdir()
             for name, data in schema_bytes.items():
                 (schema_snapshot / name).write_bytes(data)
-            manifest["command"][:2] = [str(driver_snapshot), str(schema_snapshot)]
+            rules_snapshot = snapshot / "rules.json"
+            rules_snapshot.write_bytes(rules_bytes)
+            manifest["command"] = [
+                str(driver_snapshot),
+                str(schema_snapshot),
+                str(rules_snapshot),
+            ]
             manifest["status"] = "running"
             save()
             for case in cases:
