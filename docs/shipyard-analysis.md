@@ -64,8 +64,10 @@ embedded rules. Raw blueprints use pointers such as `/loads/cargo`. No field is
 created and no invalid value is clamped. The unchanged validator reports any
 schema or structural failure in a hypothetical candidate. Axis order, input
 order, and value order determine the Cartesian grid order; duplicate axes and
-duplicate values are rejected. With no axes, each source is measured once from
-its original bytes, including sources the native validator rejects as invalid.
+duplicate values are rejected. Numerically equivalent choices such as `1` and
+`1.0` are duplicates, but strings and booleans keep their JSON types (for example,
+`"1"` and `true` are distinct from `1`). With no axes, each source is measured once
+from its original bytes, including sources the native validator rejects as invalid.
 
 Every completed output directory contains:
 

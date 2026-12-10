@@ -113,10 +113,15 @@ def parse_axes(values: list[str]) -> list[tuple[str, list]]:
             raise ReportError("each axis needs 1..64 scalar JSON values")
         if any(isinstance(choice, (dict, list)) for choice in choices):
             raise ReportError("axis values must be JSON scalars")
-        canonical = [
-            json.dumps(choice, allow_nan=False, sort_keys=True) for choice in choices
-        ]
-        if len(set(canonical)) != len(canonical):
+        if any(
+            isinstance(choice, float) and not math.isfinite(choice)
+            for choice in choices
+        ):
+            raise ReportError("axis values must be finite JSON numbers")
+        # Python compares integers and floats numerically without converting large
+        # integers to floats. Keep booleans distinct from numbers.
+        identities = [(isinstance(choice, bool), choice) for choice in choices]
+        if len(set(identities)) != len(identities):
             raise ReportError("duplicate values in an axis")
         seen.add(pointer)
         axes.append((pointer, choices))
