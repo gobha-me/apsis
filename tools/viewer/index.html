@@ -81,10 +81,11 @@
           <p><strong>Final run checkpoint hash</strong> <code id="hash"></code></p>
           <p class="note">Before playback, this page checks the supplied final checkpoint
             against this hash and checks every displayed daily frame against a separate
-            digest linked to it. These are consistency checks on exporter-supplied evidence;
-            anyone who edits the export can also forge that evidence. They do not authenticate
-            the run or replay the simulation. Metadata, settings, inputs, and the observation
-            timeline are outside these checks. The final hash belongs to the completed export.</p>
+            digest linked to it. It also checks the run record and observation timeline against another digest
+            linked to the same hash, including the recorded settings and timed inputs.
+            These are consistency checks on exporter-supplied evidence; anyone who edits the export
+            can also forge that evidence. They do not authenticate the run or replay the simulation.
+            Metadata is not covered by these digests. The final hash belongs to the completed export.</p>
           <p id="history-gap"></p>
           <p class="note"><code>World.log</code> is an input journal, not an outcome history.
             No war declarations or stranding event kinds exist in the imported simulator.</p>
