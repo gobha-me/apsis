@@ -404,6 +404,8 @@ int main() {
       blueprint["migrationNotes"].push_back("  Kept note  ");
       const auto imported = import_definition(blueprint.dump(), active, schema);
       require(imported.ok(), "design name must import: " + Json(imported.issues).dump());
+      require(!imported.value->migration.changes.empty(),
+              "changed design name is reported at its input path");
       blueprint["name"] = expected;
       require(imported.value->definition.at("blueprint") == blueprint,
               "trim/fallback must change only the design name");
