@@ -352,7 +352,7 @@ int main() {
   });
 
   suite.run(
-      "label controls and note limits reject without rewriting metadata", [&] {
+      "label controls and note text limits reject; note count retains newest", [&] {
         for (const auto control : {'\0', '\n', '\x7F'}) {
           auto blueprint = blank();
           blueprint["name"] = std::string("prefix") + control + "suffix";
@@ -378,7 +378,19 @@ int main() {
                                     .get<std::size_t>();
         for (std::size_t i = 0; i <= note_count; ++i)
           blueprint["migrationNotes"].push_back("note");
-        rejected(blueprint, active, schema, "field_limit", "/migrationNotes");
+        const auto retained = import_definition(blueprint.dump(), active, schema);
+        require(retained.ok(), "over-count notes retain history instead of rejecting");
+        const auto &output = retained.value->definition.at("blueprint");
+        require(output.at("migrationNotes").size() == note_count &&
+                    output.at("migrationNotes").front() ==
+                        "Older migration notes were dropped." &&
+                    output.at("migrationNotesDropped") == true,
+                "drop notice occupies one slot in the active count limit");
+        for (std::size_t i = 1; i < note_count; ++i)
+          require(output.at("migrationNotes").at(i) == "note",
+                  "all retained ordinary notes keep their original text");
+        require(issue(retained.issues, "migration_note_limit", "/migrationNotes"),
+                "count retention is reported as a warning");
       });
 
   suite.run("import forwards operational input byte and nesting limits", [&] {
