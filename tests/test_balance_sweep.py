@@ -2,6 +2,7 @@
 
 import argparse
 from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -161,9 +162,10 @@ class PlanTests(unittest.TestCase):
                         "--dry-run",
                     ]
                 )
-            self.assertEqual(
-                sweep.load_json(output / "manifest.json")["status"], "planned"
-            )
+            manifest = sweep.load_json(output / "manifest.json")
+            self.assertEqual(manifest["status"], "planned")
+            self.assertIsNone(manifest["provenance"]["driverSha256"])
+            self.assertFalse((output / "driver").exists())
             with self.assertRaises(SystemExit):
                 sweep.main(["run", "--output", str(output), "--dry-run"])
         self.assertEqual(before, sweep.sha256(ROOT / "sim/src/core/params.def"))
@@ -553,6 +555,114 @@ class EvidenceTests(unittest.TestCase):
             path.write_text(path.read_text() + " ")
             with self.assertRaisesRegex(ValueError, "digest"):
                 sweep.summarize(directory, self.manifest)
+
+    def test_campaign_keeps_original_driver_bytes_across_a_rebuild(self):
+        plan = sweep.plan(args(seeds=[333860], styles=["hauler"]))
+        original = b"original balance build"
+        rebuilt = b"new balance build"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            driver = directory / "balance_seed"
+            driver.write_bytes(original)
+            driver.chmod(0o700)
+            output = directory / "campaign"
+            invocations = []
+
+            def launch(command, **kwargs):
+                case = plan["cases"][len(invocations)]
+                invocations.append(command)
+                self.assertEqual(Path(command[0]).read_bytes(), original)
+                if len(invocations) == 1:
+                    replacement = driver.with_name("rebuilt_balance_seed")
+                    replacement.write_bytes(rebuilt)
+                    replacement.chmod(0o700)
+                    replacement.replace(driver)
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=json.dumps(record(plan, case))
+                )
+
+            with (
+                mock.patch.object(
+                    sweep.subprocess, "check_output", return_value="test\n"
+                ),
+                mock.patch.object(sweep.subprocess, "run", side_effect=launch),
+            ):
+                self.assertEqual(
+                    sweep.main(
+                        [
+                            "run",
+                            "--driver",
+                            str(driver),
+                            "--output",
+                            str(output),
+                            "--seeds",
+                            "333860",
+                            "--styles",
+                            "hauler",
+                            "--days",
+                            "30",
+                            "--sample-every",
+                            "10",
+                        ]
+                    ),
+                    0,
+                )
+            manifest = sweep.load_json(output / "manifest.json")
+            self.assertEqual(manifest["status"], "complete")
+            self.assertEqual(manifest["provenance"]["driver"], str(driver))
+            self.assertEqual(
+                manifest["provenance"]["driverSha256"],
+                hashlib.sha256(original).hexdigest(),
+            )
+            self.assertEqual(len(invocations), 2)
+            self.assertEqual([run["command"] for run in manifest["runs"]], invocations)
+            self.assertEqual(driver.read_bytes(), rebuilt)
+            self.assertEqual(invocations[0][0], invocations[1][0])
+            self.assertNotEqual(invocations[0][0], str(driver))
+            pinned = Path(invocations[0][0])
+            self.assertEqual(pinned.read_bytes(), original)
+            self.assertTrue(os.access(pinned, os.X_OK))
+            before = (output / "summary.json").read_bytes()
+            driver.unlink()
+            self.assertEqual(sweep.main(["report", str(output)]), 0)
+            self.assertEqual((output / "summary.json").read_bytes(), before)
+
+    def test_campaign_fails_if_initial_driver_bytes_cannot_be_pinned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            driver = directory / "balance_seed"
+            original = b"original balance build"
+            driver.write_bytes(original)
+            driver.chmod(0o700)
+            output = directory / "campaign"
+            real_sha256 = sweep.sha256
+
+            def digest(path):
+                result = real_sha256(path)
+                if path == driver:
+                    driver.write_bytes(b"new balance build")
+                return result
+
+            with (
+                mock.patch.object(
+                    sweep.subprocess, "check_output", return_value="test\n"
+                ),
+                mock.patch.object(sweep, "sha256", side_effect=digest),
+                mock.patch.object(
+                    sweep.subprocess, "run", side_effect=AssertionError("native launch")
+                ) as launch,
+                self.assertRaises(SystemExit),
+            ):
+                sweep.main(["run", "--driver", str(driver), "--output", str(output)])
+            launch.assert_not_called()
+            manifest = sweep.load_json(output / "manifest.json")
+            self.assertEqual(manifest["status"], "failed")
+            self.assertEqual(
+                manifest["provenance"]["driverSha256"],
+                hashlib.sha256(original).hexdigest(),
+            )
+            self.assertEqual(manifest["runs"], [])
+            self.assertFalse((output / "summary.md").exists())
 
     def test_child_failure_and_timeout_mark_campaign_failed(self):
         for error in (
