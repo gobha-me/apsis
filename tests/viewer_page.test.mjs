@@ -62,7 +62,7 @@ const settle = async () => {
   await new Promise(setImmediate);
 };
 
-async function openViewer(text, { status = 200, fetchError = null, contentLength = null } = {}) {
+async function openViewer(text, { status = 200, fetchError = null, contentLength = null, body = null } = {}) {
   const elements = new Map();
   const controls = [];
   for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/g)) {
@@ -94,11 +94,10 @@ async function openViewer(text, { status = 200, fetchError = null, contentLength
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
     if (fetchError) throw fetchError;
-    return {
-      ok: status >= 200 && status < 300, status,
-      headers: { get: (name) => name === 'content-length' ? contentLength : null },
-      text: async () => text,
-    };
+    return new Response(body ?? text, {
+      status,
+      headers: contentLength === null ? undefined : { 'content-length': contentLength },
+    });
   };
   globalThis.requestAnimationFrame = (callback) => {
     frameCallbacks.set(++nextFrame, callback);
@@ -428,6 +427,108 @@ if (process.argv.includes('--export-stdin')) {
     assert.equal(page.requests.length, 2, 'selected-file reload must reuse that file');
   });
 
+  await test('reload targets a selected file even while its first read is pending', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    const reads = [];
+    const file = {
+      name: 'pending-run.json', size: Buffer.byteLength(source),
+      text: () => new Promise((resolve) => reads.push(resolve)),
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    assert.match(page.get('status').textContent, /Loading pending-run.json/);
+    assert.equal(page.get('run').hidden, true);
+    assert.ok(page.controls.every((control) => control.disabled));
+    page.get('reload').click();
+    await settle();
+    assert.equal(page.requests.length, 1, 'reload must not fall back to HTTP');
+    assert.equal(reads.length, 2, 'reload must read the selected file again');
+    assert.match(page.get('status').textContent, /Loading pending-run.json/);
+    reads[1](source);
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded pending-run.json/);
+    assert.equal(page.get('position').value, '0');
+    page.seek(2);
+    reads[0](source);
+    await settle();
+    assert.equal(page.get('position').value, '2', 'the older read cannot reset playback');
+    assert.equal(page.requests.length, 1);
+  });
+
+  await test('reload retries the selected file after a read error', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    let reads = 0;
+    const file = {
+      name: 'retry-run.json', size: Buffer.byteLength(source),
+      text: async () => {
+        if (++reads === 1) throw new Error('File read failed');
+        return source;
+      },
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    await settle();
+    assertRejected(page, /File read failed/);
+    page.get('reload').click();
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(page.requests.length, 1);
+    assert.match(page.get('status').textContent, /Loaded retry-run.json/);
+    assert.equal(page.get('run').hidden, false);
+    assert.equal(page.get('position').value, '0');
+  });
+
+  await test('reload preserves a newly selected invalid file instead of the previous successful file', async () => {
+    const source = JSON.stringify(sampleRun());
+    for (const [invalid, message] of [['{', /JSON/], ['{}', /apsis-viewer-v1/]]) {
+      const page = await openViewer(source);
+      await page.file(source, 'previous-run.json');
+      let reads = 0;
+      const file = {
+        name: 'invalid-run.json', size: Buffer.byteLength(invalid),
+        text: async () => { reads++; return invalid; },
+      };
+      page.get('run-file').files = [file];
+      page.get('run-file').dispatch('change');
+      await settle();
+      assertRejected(page, message);
+      page.get('reload').click();
+      await settle();
+      assert.equal(reads, 2);
+      assert.equal(page.requests.length, 1);
+      assertRejected(page, message);
+      await page.file(source, 'replacement-run.json');
+      assert.match(page.get('status').textContent, /Loaded replacement-run.json/);
+      assert.equal(page.get('position').value, '0');
+      assert.equal(page.get('run').hidden, false);
+    }
+  });
+
+  await test('an older local load cannot replace a newer selection or its reload source', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    let finishOld;
+    const file = {
+      name: 'older-run.json', size: Buffer.byteLength(source),
+      text: () => new Promise((resolve) => { finishOld = resolve; }),
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    await page.file(source, 'newer-run.json');
+    page.seek(2);
+    finishOld(source);
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded newer-run.json/);
+    assert.equal(page.get('position').value, '2');
+    page.get('reload').click();
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded newer-run.json/);
+    assert.equal(page.get('position').value, '0');
+    assert.equal(page.requests.length, 1);
+  });
+
   await test('derived observations and actual rescue events retain their separate sources and prices', async () => {
     const page = await openViewer(JSON.stringify(sampleRun()));
     assert.equal(page.get('timeline-count').textContent, '0 / 4 entries');
@@ -608,6 +709,59 @@ if (process.argv.includes('--export-stdin')) {
     assert.ok(multibyte.length < limit);
     assert.ok(Buffer.byteLength(multibyte, 'utf8') > limit);
     assertRejected(await openViewer(multibyte, { contentLength: '1' }), /smaller than 32 MiB/);
+  });
+
+  await test('streamed responses stop at the documented byte boundary', async () => {
+    const limit = 32 * 1024 * 1024;
+    const valid = Buffer.from(JSON.stringify(sampleRun()), 'utf8');
+    const padding = Buffer.alloc(limit - valid.byteLength, 32);
+    const chunks = [valid, padding, Buffer.from(' '), Buffer.from(' ')];
+    for (const contentLength of [null, String(limit)]) {
+      let consumed = 0;
+      let cancelled = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (consumed === chunks.length) controller.close();
+          else controller.enqueue(chunks[consumed++]);
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 });
+      const page = await openViewer('', { body, contentLength });
+      assertRejected(page, /smaller than 32 MiB/);
+      assert.equal(consumed, 3, 'only chunks through the first over-limit byte are needed');
+      assert.equal(cancelled, true, 'remaining response data must be cancelled');
+    }
+    // A response exactly at the inclusive limit still loads.
+    const exactBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(valid);
+        controller.enqueue(padding);
+        controller.close();
+      },
+    });
+    const exact = await openViewer('', { body: exactBody, contentLength: String(limit) });
+    assert.equal(exact.get('status').className, '', exact.get('status').textContent);
+    assert.equal(exact.get('run').hidden, false);
+  });
+
+  await test('streamed valid UTF-8 split across chunks decodes as one export', async () => {
+    const run = sampleRun();
+    run.metadata.historyGap = 'Orbit: 🌍';
+    const bytes = Buffer.from(JSON.stringify(run), 'utf8');
+    const split = bytes.indexOf(Buffer.from('🌍', 'utf8')) + 1;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, split));
+        controller.enqueue(bytes.subarray(split, split + 1));
+        controller.enqueue(bytes.subarray(split + 1));
+        controller.close();
+      },
+    });
+    const page = await openViewer('', { body });
+    assert.equal(page.get('status').className, '', page.get('status').textContent);
+    assert.equal(page.get('run').hidden, false);
+    assert.equal(page.get('history-gap').textContent, run.metadata.historyGap);
+    assert.equal(page.get('hash').textContent, run.finalStateHash);
   });
 
   await test('file validation and recovery use the real file loader', async () => {

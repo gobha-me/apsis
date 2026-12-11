@@ -276,8 +276,34 @@ function advance(timestamp) {
   animation = requestAnimationFrame(advance);
 }
 
+async function readResponseText(response) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxExportBytes) {
+        // Do not decode this chunk or wait for the rest of the response.
+        // A failed cancellation must not replace the size diagnostic.
+        void reader.cancel().catch(() => {});
+        throw new Error('Choose an export smaller than 32 MiB.');
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function loadRun(file) {
   const request = ++loadNumber;
+  selectedFile = file;
   pause();
   controls.forEach((control) => { control.disabled = true; });
   byId('run').hidden = true;
@@ -297,7 +323,7 @@ async function loadRun(file) {
       if (Number(response.headers?.get('content-length')) > maxExportBytes) {
         throw new Error('Choose an export smaller than 32 MiB.');
       }
-      text = await response.text();
+      text = await readResponseText(response);
     }
     if (request !== loadNumber) return;
     if (text.length > maxExportBytes || new TextEncoder().encode(text).byteLength > maxExportBytes) {
@@ -305,7 +331,6 @@ async function loadRun(file) {
     }
     artifact = validate(JSON.parse(text));
     artifactText = text;
-    selectedFile = file;
     position = 0;
     const run = artifact.run;
     byId('run-title').textContent = `Seed ${run.seed}`;
