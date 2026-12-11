@@ -1,10 +1,11 @@
-# Shipyard core
+# Shipyard
 
 C++23 authoring library, independent of simulation and galaxy internals.
 The library implements loading, schema checks, direct totals, explicit v3
 migration, structural validation, docking checks, performance evaluation, and
 headless PNG/ZIP rendering.
-Public CLI/HTTP adapters remain separate work.
+The `shipyard` executable exposes the same operations through one-shot
+commands and a local HTTP service.
 
 Build (CMake 3.20+, g++-13, OpenSSL 3.x development files):
 
@@ -12,6 +13,72 @@ Build (CMake 3.20+, g++-13, OpenSSL 3.x development files):
 cmake -S shipyard -B build/shipyard -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release
 cmake --build build/shipyard --parallel 2
 ~~~
+
+## CLI and HTTP
+
+Run `build/shipyard/shipyard <operation> --input FILE`, or leave out the
+option to read stdin. `--input -` also selects stdin. `selftest` with no input
+uses an empty request. Successful and failed operations write one JSON result
+to stdout. Exit codes are 0 for PASS, 1 for a domain FAIL, 2 for usage, schema or
+input errors, and 3 for unavailable operations or internal failures.
+
+Run `build/shipyard/shipyard serve` to enable `POST /v1/<operation>` on
+`127.0.0.1:8080`. Each POST takes an `application/json` body in the same shape
+as the command input. Use `--bind` and `--port` to change the listener.
+
+| Operation | Request |
+| --- | --- |
+| `build` | A blueprint or definition directly, or one of `{"definition":{…}}`, `{"stock":"wren"}`, `{"blank":{}}`, and `{"blank":{"buildType":"station"}}`. Blank sources use active defaults. The procedural `generator` source returns `unsupported_operation`. |
+| `validate` | A blueprint or definition directly or under `definition`. |
+| `perf` | A blueprint or definition directly or under `definition`, with optional sibling `loads`. Overrides are `cargo`, `jumpFuel`, and `sublightFuel` fractions from 0 to 1. |
+| `dock` | `{"host":{…},"visitor":{…},"target":{"deckIndex":0,"moduleId":1}}`. Both designs are embedded. Deck indices are zero-based. |
+| `render` | A blueprint or definition directly or under `definition`, with optional sibling `options` containing `width`, `height`, or `labels`. |
+| `selftest` | `{}`. Reports the installed v4 validation cases. Rustbucket's expected rejection includes the missing-airlock error. |
+
+The four passing stock references are Wren, Skiff, Kestrel Tender, and
+Wayfarer Anchorage. Use the IDs `wren`, `skiff`, `kestrel-tender`, and
+`wayfarer-anchorage`. `rustbucket` exposes the deliberate negative example.
+The stock files preserve the canonical blueprint geometry and loads from the
+forward migration. The active rules determine all derived results.
+
+`build`, `validate`, and `perf` expose the normalized design under
+`data.definition` when available. Save that value to import it in another
+operation. The validator independently recomputes the definition and checks it
+under the active rules.
+
+CLI `render` requires `--output-dir DIR`. It creates new files in that
+directory and reports the names, media types, dimensions, and hashes. HTTP
+includes the same metadata and a `base64` field per artifact. HTTP 200 carries
+evaluated PASS and FAIL envelopes, 400 indicates malformed input, 413 a
+resource limit, 422 invalid schema, 501 an unavailable operation, 503 busy or
+timed out, and 500 an internal failure. Busy or timed-out requests carry
+`Retry-After: 1`. `GET /healthz` checks liveness and `GET /readyz` checks
+whether the loaded service can accept work.
+
+The service admits one operation at a time. HTTP connection handling has a
+fixed pool and bounded backlog. After the headers arrive, operations have a
+5-second default deadline, including body reading, execution and result
+encoding. A dedicated process enforces the execution deadline so timed-out
+calculations cannot keep using the worker slot. Use `--request-timeout-ms` to
+change the deadline (1–60,000 ms). Socket reads have a separate inactivity
+limit of up to 2 seconds. The shared defaults are 8 MiB of input and 64 JSON
+containers. Use `--max-input-bytes` or `--max-nesting` to lower them.
+`--max-output-bytes` bounds serialized output (16 MiB by default).
+`--max-render-pixels` lowers the renderer's pixel limit described in
+[RENDERING.md](RENDERING.md). These are operational settings.
+On the lane's g++-13 Release build, a 2048 × 1365 Wayfarer Anchorage render
+used 16,773,120 combined pixels, emitted 444,276 artifact bytes, and took
+0.22 s with 53,256 KiB peak CLI RSS. This gives a local reference for the
+defaults. Deployment sizing requires measurements on the exact image digest.
+
+`cmake --install build/shipyard --prefix PREFIX` installs the executable and
+its data. `--assets DIR` selects the directory containing the verified schema,
+rules and stock assets. `--rules FILE` explicitly selects an alternate validated
+snapshot for CLI use. For HTTP it also requires the expected SHA-256 via
+`--rules-sha256`. HTTP reads the snapshot and stock once at startup. Requests
+carry embedded designs or installed IDs.
+
+## C++ library
 
 Link the CMake target `apsis::shipyard` and include
 `<apsis/shipyard/loader.hpp>`. Load `SchemaSet::load("shipyard/schemas")`,
@@ -94,7 +161,7 @@ Include `<apsis/shipyard/render.hpp>` for the headless CPU renderer. Its
 `render` operation validates through the existing library and returns in-memory
 per-deck PNGs, `stack.png`, a hashed manifest, and a deterministic stack ZIP.
 See [RENDERING.md](RENDERING.md) for the public API, exact pixel/manifest contract,
-operational bounds, and independent-test surface. CLI/HTTP adapters remain #52.
+operational bounds and independent-test surface.
 
 Multi-deck holds and orthogonal docking follow the final decisions of
 Luna, under owner delegation 2026-11-23. See [HOLDS.md](HOLDS.md) for the

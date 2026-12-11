@@ -1,0 +1,81 @@
+{
+  "budget": 100000,
+  "buildType": "ship",
+  "decks": [
+    {
+      "floors": {
+        "12,10": true,
+        "12,11": true,
+        "12,12": true,
+        "12,9": true,
+        "13,10": true,
+        "13,11": true,
+        "13,12": true,
+        "13,8": true,
+        "13,9": true,
+        "14,10": true,
+        "14,11": true,
+        "14,12": true,
+        "14,9": true
+      },
+      "modules": [
+        {
+          "id": 1,
+          "r": 0,
+          "type": "cockpit",
+          "x": 13,
+          "y": 8
+        },
+        {
+          "id": 2,
+          "r": 0,
+          "type": "microReactor",
+          "x": 12,
+          "y": 9
+        },
+        {
+          "id": 3,
+          "r": 0,
+          "type": "microLifeSupport",
+          "x": 14,
+          "y": 9
+        },
+        {
+          "id": 4,
+          "r": 0,
+          "type": "microEngine",
+          "x": 12,
+          "y": 11
+        },
+        {
+          "id": 5,
+          "r": 0,
+          "type": "shuttleSeats",
+          "x": 14,
+          "y": 11
+        },
+        {
+          "id": 6,
+          "interface": "standard",
+          "r": 1,
+          "type": "airlock",
+          "x": 12,
+          "y": 10
+        }
+      ],
+      "name": "Main deck"
+    }
+  ],
+  "loads": {
+    "cargo": 0,
+    "jumpFuel": 1,
+    "sublightFuel": 1
+  },
+  "migrationNotes": [
+    "Migrated apsis-shipyard-v3 to apsis-shipyard-v4 with active rules; existing geometry, IDs, names, budget and loads retained.",
+    "Imported rule identity differed; active v4 rules were applied and direct totals recomputed."
+  ],
+  "name": "Skiff",
+  "nextId": 7,
+  "schema": "apsis-shipyard-v4"
+}

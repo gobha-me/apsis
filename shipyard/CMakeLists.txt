@@ -41,6 +41,38 @@ target_link_libraries(apsis-shipyard PRIVATE OpenSSL::Crypto apsis-shipyard-mini
 target_compile_features(apsis-shipyard PUBLIC cxx_std_23)
 target_compile_options(apsis-shipyard PRIVATE -Wall -Wextra -Wpedantic)
 
+# Keep the compiled asset identities in sync with the files packaged with the CLI.
+find_package(Threads REQUIRED)
+include(GNUInstallDirs)
+file(RELATIVE_PATH headless_install_assets "${CMAKE_INSTALL_FULL_BINDIR}"
+  "${CMAKE_INSTALL_FULL_DATADIR}/apsis/shipyard")
+set(headless_rules rules/apsis-rules-v4.json)
+set(headless_schemas
+  schemas/apsis-ship-definition-v3.schema.json
+  schemas/apsis-ship-definition-v4.schema.json
+  schemas/apsis-ship-rules-v4.schema.json
+  schemas/apsis-shipyard-v3.schema.json
+  schemas/apsis-shipyard-v4.schema.json)
+set(headless_stock stock/wren.json stock/skiff.json stock/kestrel-tender.json
+  stock/wayfarer-anchorage.json stock/rustbucket.json)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${headless_rules} ${headless_schemas} ${headless_stock})
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${headless_rules}" headless_rules_sha)
+set(headless_asset_digests "")
+foreach(asset IN LISTS headless_schemas headless_stock)
+  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${asset}" asset_sha)
+  string(APPEND headless_asset_digests "  {\"${asset}\", \"${asset_sha}\"},\n")
+  get_filename_component(asset_dir "${asset}" DIRECTORY)
+  install(FILES "${asset}" DESTINATION "${CMAKE_INSTALL_DATADIR}/apsis/shipyard/${asset_dir}")
+endforeach()
+configure_file(src/headless_assets.hpp.in headless_assets.hpp @ONLY)
+add_executable(shipyard src/cli.cpp src/headless.cpp src/http.cpp)
+target_include_directories(shipyard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(shipyard PRIVATE apsis::shipyard OpenSSL::Crypto Threads::Threads)
+target_compile_options(shipyard PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS shipyard RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${headless_rules}" DESTINATION "${CMAKE_INSTALL_DATADIR}/apsis/shipyard/rules")
+
 option(BUILD_TESTING "Build shipyard tests" OFF)
 include(CTest)
 if(BUILD_TESTING)
