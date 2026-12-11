@@ -1236,3 +1236,19 @@ F11–F17, F19, F20, and F21 remain Open for Luna.
 </details>
 
 </details>
+
+## F26 — Sandbox mass and range reconciliation (#56)
+
+Open for Luna. [The reconciliation report](RECONCILIATION.md) compares v4
+floor-derived structure and installed components with the sandbox's fixed
+hull base and part table. The sandbox stock Medium baseline is 40 hull mass,
+94 fitted mass, and 1595 mJ. The layer 3 Medium 50 figure is historical.
+The v4 rate is 0.15 t per whole floor cell, so an exact 40 t structure does
+not fall on that grid. The observed stock blueprints have no approved
+Medium assignment. The #134 mapping needs an approved blueprint before
+making any stock assertion edit.
+
+The report also records the #99 dry-mass denominator, fitted versus loaded
+mass, the sandbox refit price differences, and the endurance scope
+difference. These are review inputs for Luna. #134 owns simulation adoption
+and its gate evidence.
