@@ -23,7 +23,8 @@ owner delegation 2026-11-23**. Vendored utf8proc 2.12.0 / Unicode 18.0.0
 supplies stateful UAX #29 segmentation. Generic JSON Schema `minLength` /
 `maxLength`, deck names, and migration notes still count Unicode scalar values.
 Grapheme counting preserves the original name bytes. F22 trim/fallback policy
-is separate from this contract and is tracked in #81 and #82.
+is separate from this contract and is tracked in #81; migration-note retention
+is specified below (#82).
 Integers accept mathematical integral JSON numbers, including
 1.0, within active bounds and the interoperable exact range.
 
@@ -84,13 +85,34 @@ Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
 labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return
 an actionable unsupported-version error. Reports identify source/target
-versions, rule-identity changes, and deterministic changes; notes are deduplicated
-on reimport. Migration-note overflow handling (F22) is
-**Open for Luna, not guessed**, with no value picked. As an
-**interim interpretation**, the current loader preserves existing full note
-lists and leaves extra changes in the report with a warning; the prototype
-keeps the newest notes instead. This difference is not a settled technical
-encoding contract. Export is always v4.
+versions, rule-identity changes, and deterministic changes. Export is always v4.
+
+**Luna, under owner delegation 2026-11-23** resolved F22 migration-note overflow
+(#82). After adding any generated notes, import applies the active
+`maxMigrationNotes` count to each blueprint independently, including carried
+craft. On overflow it keeps the newest `maxMigrationNotes - 1` ordinary notes
+in their original order and reserves the first slot for a dropped-history
+notice. A cap of one keeps only the notice. Ordinary input notes are checked
+for type, controls, and the active `maxNoteLength` (Unicode scalars) before any
+cull. Retained ordinary notes preserve their text and duplicates. Generated
+conversion and rule-identity notes are appended unless an identical ordinary
+note would survive the final retention.
+
+The optional v4 blueprint field `migrationNotesDropped` accepts only `true`
+and requires the first note to be `Older migration notes were dropped.` or `…`.
+The field identifies that entry as the generated notice. The same text in
+other entries or in a list without the field is ordinary note text. Import
+uses the full notice when it fits the active text cap and the ellipsis
+otherwise. Same-rules reimport preserves the retained list without another
+cull or extra notice.
+
+A changed history list produces a `migration_note_limit` warning with the
+active `limit` and the `dropped` and `retained` counts of ordinary notes.
+When a generated ordinary note exceeds the active text cap, import warns and
+the migration report still records the associated change. These one-time
+migration warnings remain in the import result rather than its exported
+validation cache, so canonical export/reimport with identical rules is stable.
+
 Import alone does not approve missing systems, overlaps, hull access, or
 carried-fit legality; call `validate` for these checks. Migration never repairs
 Rustbucket or other structural faults.
@@ -311,9 +333,9 @@ RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
 canonical form. Later independent tests should lock down the settled contracts;
-F22 name-length counting is resolved as specified above; the two remaining
-prototype differences (label trimming/fallback and migration-note overflow)
-remain open and answer none of F11–F17 or F19–F21.
+F22 name-length counting and migration-note overflow are resolved as above;
+the remaining label trimming/fallback difference stays open (#81). These
+decisions do not change the independent structural or performance contracts.
 
 
 ## Headless rendering (#53)

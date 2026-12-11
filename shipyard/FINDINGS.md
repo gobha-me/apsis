@@ -338,8 +338,7 @@ airlock exists. Hangar rotation and envelope handling remain under F19.
 The name-length decision from **Luna, under owner delegation 2026-11-23**,
 resolves this portion of F22: blueprint names and ship/station default names
 count extended grapheme clusters under the active name cap. Input UTF-8 bytes
-are preserved without normalization. Deck names and migration-note limits
-remain separate decisions.
+are preserved without normalization. Deck names and migration-note text limits remain scalar-based.
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -355,18 +354,19 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The remaining prototype differences are **Open for Luna, not guessed**, with
-no value picked. Current behaviour for those differences is an **interim
-interpretation**, not a settled technical encoding contract:
-
-- Label trimming and fallback: the current loader preserves empty and
-  whitespace-only labels without trimming or a fallback; the prototype's
-  `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
-  open.
-- Migration-note overflow: the current loader preserves existing notes and
-  leaves extra changes in the report with a warning; the prototype keeps the
-  newest notes with `.slice(-maxMigrationNotes)` (`index.html:3766`). The choice
-  remains open.
+- Label trimming and fallback remains **Open for Luna, not guessed** (#81).
+  The current loader preserves empty and whitespace-only labels without
+  trimming or a fallback; the prototype's `label()` returns
+  `v.trim()||fallback` (`index.html:3702`).
+- Migration-note overflow is resolved by **Luna, under owner delegation 2026-11-23**
+  (#82): keep the newest notes in order within the active count cap, reserving
+  one slot for a bounded dropped-history notice. A cap of one retains only
+  the notice. The ordinary input text is validated before culling; duplicates
+  retain spelling and relative order. V4's optional `migrationNotesDropped`
+  value `true` identifies the leading notice, so identical legacy text remains
+  an ordinary note. A generated notice is `Older migration notes were dropped.`
+  or `…` if the text cap is shorter. A structured warning explains the retention
+  and stable same-rules reimport does not duplicate the marker.
 
 None of F11–F17 or F19–F21 is answered by this scope boundary or these interim
 interpretations.
