@@ -28,6 +28,13 @@ active rules version, and lowercase SHA-256 of the exact rules bytes, including
 whitespace. Failed rules loading produces no snapshot or rules identity.
 Imported caches and embedded rules are discarded and replaced by active data.
 
+Migration-note overflow retains the newest ordinary notes in order and one
+bounded dropped-history notice within the active count and text limits.
+V4 exports set `migrationNotesDropped` when the first entry is this notice;
+a cap of one retains only the notice. Ordinary note text still validates
+before culling, and stable notes reimport identically. Decision:
+**Luna, under owner delegation 2026-11-23** (#82).
+
 Rules are the sole balance authority. Names and budgets are never trimmed or
 clamped. `technicalLimits.maxBlueprintNameCharacters` is 80;
 `technicalLimits.maxBudgetInputCr` is 100000000, solely an input sanity limit.
