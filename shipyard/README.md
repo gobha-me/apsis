@@ -100,3 +100,13 @@ Multi-deck holds and orthogonal docking follow the final decisions of
 Luna, under owner delegation 2026-11-23. See [HOLDS.md](HOLDS.md) for the
 optional rectangle/span records, ladder access, catwalk/open-column and
 hangar boundaries, cargo interfaces, span labels and material accounting.
+
+The versioned station generator is available through
+`<apsis/shipyard/generator.hpp>`. Call
+`generate_station(seed, station_generator_version, rules, schemas)` with a
+64-bit unsigned seed. Version 1 arranges a station's systems and a seeded
+amenity along a single corridor. The seed, generator version and fingerprint
+of the active rules fix the layout and canonical definition. The build report
+comes from the ordinary validator, including `data.definition` and any
+findings. Rule snapshots that cannot accommodate the layout and unsupported
+generator versions return a structured failure.

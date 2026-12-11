@@ -33,7 +33,7 @@ target_compile_definitions(apsis-shipyard-miniz PUBLIC
 set_target_properties(apsis-shipyard-miniz PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 add_library(apsis-shipyard src/json.cpp src/schema.cpp src/rules.cpp src/import.cpp
   src/structure.cpp src/validate.cpp src/dock.cpp src/perf.cpp src/perf_calculation.cpp
-  src/render.cpp src/name_text.cpp)
+  src/render.cpp src/name_text.cpp src/generator.cpp)
 add_library(apsis::shipyard ALIAS apsis-shipyard)
 target_include_directories(apsis-shipyard PUBLIC include)
 target_include_directories(apsis-shipyard SYSTEM PUBLIC vendor)
