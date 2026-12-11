@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <vector>
+#include <tuple>
 
 namespace {
 using namespace test;
@@ -389,5 +390,139 @@ int main() {
     require(!bad.ok() && issue(bad.issues, "invalid_json", ""),
             "malformed UTF8 must reject in the parser before grapheme decoding");
   });
+  suite.run("F22 trims design name margins and supplies the exact fallback", [&] {
+    for (const auto &[input, expected] :
+         std::vector<std::pair<std::string, std::string>>{
+             {"", "Unnamed design"}, {"   ", "Unnamed design"},
+             {"  A  B  ", "A  B"}, {"A ", "A"}, {" A", "A"},
+             {" \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF ", "Unnamed design"},
+             {"\uFEFF\u00A0e\u0301 \U0001F680\u3000", "e\u0301 \U0001F680"},
+             {" \u0085\u200B ", "\u0085\u200B"}}) {
+      auto blueprint = blank();
+      blueprint["name"] = input;
+      blueprint["decks"][0]["name"] = " Main deck ";
+      blueprint["migrationNotes"].push_back("  Kept note  ");
+      const auto imported = import_definition(blueprint.dump(), active, schema);
+      require(imported.ok(), "design name must import: " + Json(imported.issues).dump());
+      blueprint["name"] = expected;
+      require(imported.value->definition.at("blueprint") == blueprint,
+              "trim/fallback must change only the design name");
+      const auto again = import_definition(canonical_json(imported.value->definition), active, schema);
+      require(again.ok() && again.value->definition == imported.value->definition &&
+                  again.value->migration.changes.empty(),
+              "canonical normalized name must reimport unchanged");
+    }
+  });
+
+  suite.run("F22 checks the grapheme cap on the trimmed or fallback name", [&] {
+    const auto exact = cap(active, schema, 14);
+    const auto short_cap = cap(active, schema, 13);
+    for (const auto &input : {"", "  "}) {
+      auto blueprint = blank();
+      blueprint["name"] = input;
+      const auto imported = import_definition(blueprint.dump(), exact, schema);
+      require(imported.ok() && imported.value->definition.at("blueprint").at("name") == "Unnamed design",
+              "fallback must fit an exact fourteen-grapheme cap");
+      rejected_name(blueprint, short_cap, schema);
+    }
+    const auto narrow = cap(active, schema, 3);
+    auto blueprint = blank();
+    const std::string exact_name = repeat("e\u0301", 3);
+    blueprint["name"] = "   " + exact_name + "\u00A0";
+    const auto imported = import_definition(blueprint.dump(), narrow, schema);
+    require(imported.ok() && imported.value->definition.at("blueprint").at("name") == exact_name,
+            "only the normalized name consumes the grapheme budget");
+    blueprint["name"] = " " + exact_name + "x ";
+    rejected_name(blueprint, narrow, schema);
+    for (const auto &input : {"\tA", "A\n", " \r ", "\x7f "}) {
+      blueprint["name"] = input;
+      const auto rejected = import_definition(blueprint.dump(), active, schema);
+      require(!rejected.ok() && issue(rejected.issues, "invalid_text", "/name"),
+              "control characters must not be hidden by trimming");
+    }
+  });
+
+  suite.run("F22 nested craft names normalize independently and reimport stably", [&] {
+    auto carrier = blank();
+    carrier["name"] = "  Carrier  ";
+    auto child = blank();
+    child["name"] = "   ";
+    carrier["decks"][0]["modules"].push_back(
+        {{"id", 1}, {"type", "shuttleDock"}, {"x", 1}, {"y", 1}, {"r", 0},
+         {"craft", child}});
+    carrier["nextId"] = 2;
+    const auto imported = import_definition(carrier.dump(), active, schema);
+    require(imported.ok(), "carrier and craft names must import");
+    carrier["name"] = "Carrier";
+    carrier["decks"][0]["modules"][0]["craft"]["name"] = "Unnamed design";
+    require(imported.value->definition.at("blueprint") == carrier,
+            "nested craft must use the exact name fallback");
+    const auto again = import_definition(canonical_json(imported.value->definition), active, schema);
+    require(again.ok() && again.value->definition == imported.value->definition &&
+                again.value->migration.changes.empty(),
+            "normalized carried names must not cause repeated changes");
+  });
+
+  suite.run("F22 v3 import trims names before exporting v4", [&] {
+    auto wrapper = Json::parse(read("fixtures/v3/apsis-kestrel-tender-definition-v3.json"));
+    wrapper["blueprint"]["name"] = "";
+    // Find the actual craft through the public fixture rather than guessing its module index.
+    Json *craft = nullptr;
+    for (auto &deck : wrapper["blueprint"]["decks"])
+      for (auto &module : deck["modules"])
+        if (module.contains("craft") && module["craft"].is_object())
+          craft = &module["craft"];
+    require(craft != nullptr, "v3 carrier fixture must have a craft");
+    (*craft)["name"] = "  Child  ";
+    const auto imported = import_definition(wrapper.dump(), active, schema);
+    require(imported.ok() && imported.value->migration.sourceVersion == 3 &&
+                imported.value->migration.targetVersion == 4,
+            "v3 input with blank name must migrate");
+    const auto &blueprint = imported.value->definition.at("blueprint");
+    require(blueprint.at("name") == "Unnamed design", "migrated carrier must use fallback");
+    const auto &notes = blueprint.at("migrationNotes");
+    require(std::any_of(notes.begin(), notes.end(), [](const Json &note) {
+      return note == "Migrated apsis-shipyard-v3 to apsis-shipyard-v4. Kept the existing geometry, IDs, budget and loads. Normalized design names.";
+    }), "v3 note must describe the changed name policy truthfully");
+    bool child_found = false;
+    for (const auto &deck : blueprint.at("decks"))
+      for (const auto &module : deck.at("modules"))
+        if (module.contains("craft") && module.at("craft").is_object()) {
+          require(module.at("craft").at("name") == "Child", "migrated craft name must trim");
+          child_found = true;
+        }
+    require(child_found, "migrated carrier must retain craft");
+    const auto again = import_definition(canonical_json(imported.value->definition), active, schema);
+    require(again.ok() && again.value->definition == imported.value->definition &&
+                again.value->migration.changes.empty(),
+            "v3 normalized names must migrate once");
+  });
+
+  suite.run("F22 blank factory defaults use the same normalized cap", [&] {
+    for (const auto &[raw, expected, maximum] :
+         std::vector<std::tuple<std::string, std::string, std::size_t>>{
+             {"  e\u0301  ", "e\u0301", 1}, {"", "Unnamed design", 14},
+             {" \u00A0 ", "Unnamed design", 14}}) {
+      auto data = active.data();
+      data["technicalLimits"]["maxBlueprintNameCharacters"] = maximum;
+      data["defaults"]["shipName"] = raw;
+      data["defaults"]["stationName"] = raw;
+      const auto loaded = load_rules(data.dump(), schema);
+      require(loaded.ok(), "normalized defaults must fit the exact cap");
+      for (const auto type : {BlankType::ship, BlankType::station}) {
+        const auto design = blank_blueprint(*loaded.value, type);
+        require(design.at("name") == expected, "blank factory must normalize configured name");
+        accepted(design, *loaded.value, schema);
+      }
+      if (maximum == 14) {
+        data["technicalLimits"]["maxBlueprintNameCharacters"] = 13;
+        const auto rejected = load_rules(data.dump(), schema);
+        require(!rejected.ok() && issue(rejected.issues, "invalid_rules", "/defaults/shipName") &&
+                    issue(rejected.issues, "invalid_rules", "/defaults/stationName"),
+                "fallback too long must reject both default paths");
+      }
+    }
+  });
+
   return suite.finish();
 }
