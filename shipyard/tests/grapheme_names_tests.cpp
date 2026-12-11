@@ -526,5 +526,28 @@ int main() {
     }
   });
 
+  suite.run("F22 factory selects each normalized default independently", [&] {
+    auto data = active.data();
+    data["technicalLimits"]["maxBlueprintNameCharacters"] = 14;
+    data["defaults"]["shipName"] = "";
+    data["defaults"]["stationName"] = "  Station  ";
+    const auto loaded = load_rules(data.dump(), schema);
+    require(loaded.ok(), "distinct design defaults must both load");
+    const auto ship = blank_blueprint(*loaded.value, BlankType::ship);
+    const auto station = blank_blueprint(*loaded.value, BlankType::station);
+    require(ship.at("name") == "Unnamed design" && ship.at("buildType") == "ship",
+            "blank ship uses only its own normalized default");
+    require(station.at("name") == "Station" && station.at("buildType") == "station",
+            "blank station uses only its own normalized default");
+    for (const auto &key : {"shipName", "stationName"}) {
+      auto invalid = data;
+      invalid["defaults"][key] = "  \t  ";
+      const auto rejected = load_rules(invalid.dump(), schema);
+      require(!rejected.ok() && issue(rejected.issues, "invalid_rules",
+                                      "/defaults/" + std::string(key)),
+              "factory rule defaults must still reject C0 controls");
+    }
+  });
+
   return suite.finish();
 }
