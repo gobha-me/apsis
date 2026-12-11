@@ -82,7 +82,10 @@ Every completed output directory contains:
   The candidate hash covers the bytes supplied to stdin. It equals the source
   hash in corpus mode and covers the compact JSON candidate in grid mode.
 - `results.json` records per-case status, complete/jump readiness, recomputed direct
-  totals, migration metadata, and every bounded validator issue. Cases without
+  totals, migration metadata, and every bounded validator issue. Definition-bearing
+  results must report a migration source version matching the candidate's top-level
+  blueprint or wrapper schema (v3/v4), and target version 4. Contradictions fail
+  the campaign rather than publishing inaccurate observations. Cases without
   definition data show `"ready": null`, `"jumpReady": null`, and `"totals": {}`.
 - `results.csv` records case, source, overrides, status, readiness, issue codes, and
   selected direct totals (`cost`, `dryMass`, `currentMass`, `cargo`, `fuel`).
