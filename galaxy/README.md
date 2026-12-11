@@ -93,6 +93,27 @@ The existing `ci` job runs the native tests and Python lint/tests. Test targets
 compile with `-Wall -Wextra -Wpedantic`; omit `-DBUILD_TESTING=ON` (or pass
 `-DBUILD_TESTING=OFF`) to build only the core and CLI.
 
+### Optional checked-STL test job
+
+Use a separate Release build with g++-13 and libstdc++ to run the same CTest
+suite with library precondition assertions enabled.
+
+~~~sh
+cmake -S galaxy -B build/galaxy-checked-stl -DCMAKE_CXX_COMPILER=g++-13 \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_FLAGS=-Werror \
+  -DGALAXY_ENABLE_GLIBCXX_ASSERTIONS=ON
+cmake --build build/galaxy-checked-stl --parallel 2
+ctest --test-dir build/galaxy-checked-stl --output-on-failure
+~~~
+
+The option defines `_GLIBCXX_ASSERTIONS` for the core, CLI and test executables.
+The existing CLI cases for sign-only seeds and coordinates exercise the
+empty-digits guard. If a mutation removes the guard, libstdc++ checks the
+precondition of `string_view::front()` even in Release. The option defaults to
+off for the standard build.
+
+### Native/WASM comparison
+
 For the optional native/WASM comparison, obtain WASI SDK separately and use Node
 22+ with WASI preview1 support (validated with WASI SDK 34.0 and Node 22.23.4):
 
