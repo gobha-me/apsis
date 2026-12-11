@@ -74,9 +74,9 @@ definitions and stock identifiers, never caller-selected server paths or URLs.
 
 | Operation | Input and behavior | Result data |
 | --- | --- | --- |
-| `build` | Exactly one source: blueprint/definition, stock ID, or blank design options. Normalize, derive totals, and run validation. Blank defaults to a ship; station creation is explicit. Pending-F20 formula cases must not reject a blank build; return the definition and structural validation report without assigning those formula results. Bots can author blueprint JSON directly; no editing script language is required. | v4 definition and structural validation report, including warnings and repair issues |
+| `build` | Exactly one source: blueprint/definition, stock ID, or blank design options. Normalize, derive totals, and run validation. Blank defaults to a ship; station creation is explicit. Return the blank definition and ordinary structural report, with `n/a` for the F20 statistics that cannot be computed. Bots can author blueprint JSON directly; no editing script language is required. | v4 definition and structural validation report, including warnings and repair issues |
 | `validate` | Blueprint or definition; check schema, hull, parts, required systems, crew routes, adjacent-deck ladders, station modules, carried craft, and approaches using active rules. | PASS/FAIL and structured issues; recomputed definition when normalization succeeds |
-| `perf` | Normalized design and optional load fractions; report current, empty, half, and full scenarios. | Thrust/mass, acceleration, jump range, propellant/endurance, jump charges, and supply/demand at idle, cruise, and jump, subject to the F20 gate below; issues with rule-defined severity (default `warning`) |
+| `perf` | Normalized design and optional load fractions; report current, empty, half, and full scenarios. | Thrust/mass, acceleration, jump range, propellant/endurance, jump charges, and supply/demand at idle, cruise, and jump, including F20 availability and issues with rule-defined severity (default `warning`) |
 | `dock` | Host station, target deck index/module ID, and visiting ship. Evaluate all F18 checks. For ports, any compatible visitor airlock meeting F03 can satisfy alignment. | PASS/FAIL, structured issues, and measured check details, including hangar dimensions and decks for hangars |
 | `render` | Valid design plus bounded render options (deck/stack, dimensions). | One PNG per deck, `stack.png`, a manifest, and a stack ZIP containing those artifacts |
 | `selftest` | Installed, versioned example suite; no arbitrary test code supplied by callers. | Per-case expected/actual results and aggregate PASS/FAIL |
@@ -100,14 +100,12 @@ Structural errors fail a build. The rules file sets validation severity; the
 default for performance checks is `warning`, including low thrust, inadequate
 power, or absent jump fuel. A performance finding fails a build when the active
 rules give it error severity; warnings remain non-blocking. Malformed input or
-invalid rules still fail `perf`. An undefined or invalid formula rejects the design
-with a clear structured error, including during performance evaluation (F10).
-Until Luna answers F20, this rejection excludes these evaluations: in zero-mass
-blank ships and blank stations, `acceleration` and `range` division by `mass`,
-`deltaV` division by `endMass` and ln(0), and `fuelToDryMassRatio` division by
-`dryMass`; in engine-less designs, including stations, full/current `burnSeconds`
-and `exhaustVelocity` division by zero `burnRate`. Open for Luna, not guessed.
-Do not assign a result or handling rule here.
+invalid rules still fail `perf`. Invalid formulas reject the design with a structured F10 error. The #78
+decision from **Luna, under owner delegation 2026-11-23** reports `n/a` when zero
+mass or absent engines make a performance statistic uncomputable. A zero-cell
+JSON blueprint is accepted as a blank draft under the usual input bounds.
+Structural findings still determine readiness. A legitimate computed zero
+stays numeric.
 Docking incompatibility fails `dock`. A self-test
 passes when actual behavior matches expectations, including expected rejection
 of a negative fixture. `ready`, `jumpReady`, and theoretical range are distinct:
@@ -232,13 +230,9 @@ The decision whether a player can afford the build belongs to the sim (F09).
 
 Owner pick, 2026-11-20 5:12 PM ET (Luna question card): "F10: reject with an error"
 
-**Interpretation (F10):** An undefined or invalid formula rejects the design
-with a clear error, never a silent zero. Pending Luna's answer, F20 excludes the
-zero-mass blank-ship/station evaluations (`acceleration` and `range` on `mass`,
-`deltaV` on `endMass` and ln(0), `fuelToDryMassRatio` on `dryMass`) and the
-engine-less evaluations (full/current `burnSeconds` and `exhaustVelocity` on
-zero `burnRate`, including stations). Open for Luna, not guessed. Do not assign
-a result or handling rule here.
+F10 rejects invalid formulas with a structured error. F20 defines the
+availability of otherwise applicable performance metrics when a design has
+zero mass or lacks engines.
 
 Migration is an explicit, deterministic adapter, available to `build` and all
 operations accepting definitions. It reports source/target versions and changes:
@@ -274,28 +268,17 @@ module IDs), locale-independent numbers, and the rules' precision/epsilon
 policy. Define the exact numeric comparison and canonicalization contract in
 #49 with independent tests.
 
-**Interpretation (F10):** Reject malformed formulas, unknown variables or
-operators, and invalid arity when loading rules. If evaluation encounters a
-missing variable, division by zero, invalid logarithm input, nonfinite result,
-or another undefined outcome, reject the design with a clear error identifying
-the formula's rule/path. Until Luna answers F20, F10 rejection excludes exactly:
+F10 rejects malformed formulas, unknown variables or operators, and invalid
+arity when loading rules. During evaluation, independent arithmetic errors
+and nonfinite results fail with the formula and output paths.
 
-- In zero-mass blank ships and blank stations: `acceleration` and `range`
-  division by `mass` = 0; `deltaV` division by `endMass` = 0 and ln(0);
-  `fuelToDryMassRatio` division by `dryMass` = 0.
-- In engine-less designs, including stations: full/current `burnSeconds`
-  (`fuel/burnRate`, twice) and `exhaustVelocity` (`thrust/burnRate`, once)
-  division by `burnRate` = 0.
-
-Wayfarer Anchorage encounters the three `burnRate` evaluations; each blank ship
-and blank station also encounters the zero-mass and undefined-log cases. These
-pending-F20 formula cases must not reject a blank `build`. Open for Luna, not
-guessed. Do not assign a result or handling rule here. Until Luna answers, #51
-must hold on F20 by returning a structured `pending F20` issue rather than
-outputting excluded values; do not invent numeric stand-ins.
-For other formula failures, never substitute zero, NaN, or a successful
-unavailable value. Legitimate computed zero-thrust/no-drive cases remain
-distinct from formula errors (F10).
+Under the F20/F22 decision from **Luna, under owner delegation 2026-11-23**,
+a zero mass can make space acceleration, range, delta-v or fuel-to-dry-mass
+ratio unavailable. Missing engines can make burn time and exhaust velocity
+unavailable. Delta-v is also unavailable when the formula needs an unavailable
+exhaust velocity. Each such result is `n/a` with a `stat_unavailable` warning.
+An enclosing operation with an independently invalid divisor or logarithm
+still fails under F10. Performance keeps computable values, including zero.
 
 ## Port-dock checks and visitor airlock (F18)
 
@@ -385,7 +368,7 @@ facings are permitted. No railing or fall rules are added.
 Actual floor and catalogue material, including existing cargo modules, are
 counted once. No new volume-density, cost or mass formula is supplied by the
 decision or invented here. The prototype has no multi-deck holds; v3 fixtures
-remain unchanged. F20 and hangar F21 remain separate pending decisions; port F03/F21 is resolved above.
+remain unchanged. F20 is resolved by #78. Hangar F21 remains pending.
 
 ## Headless rendering
 
@@ -518,9 +501,9 @@ independent verification before declaring that capability complete.
 | Historical goldens (#48) | SHA-256 manifest protects the seven v3 JSON files; compare import bytes to the reference; do not regenerate expected v3 results |
 | Loader/migration (#49) | Malformed rules/formulas, unknown fields/versions, numeric and nesting bounds; all five canonical definitions; preservation of geometry/IDs/names/loads; v4 import/export equivalence and migration idempotence |
 | Validator (#50) | Overlap, missing floors/systems, disconnected hull, crew routes, ladder pairing and deck reorder, station modules, carried craft; exact expected errors and warning severities |
-| Owner-pick interpretation | All five drive prices; Rustbucket rejected; 80-character name and 100M cr technical input boundaries read from rules; no shipyard affordability enforcement; undefined/invalid formulas fail clearly except the exact blank ship/station and engine-less evaluations listed in F20 (Open for Luna, not guessed); those pending cases must not reject a blank build; legitimate zero remains valid |
+| Owner-pick interpretation | All five drive prices; Rustbucket rejected; 80-character name and 100M cr technical input boundaries read from rules; no shipyard affordability enforcement; F10 independently invalid formulas fail, blank and engine-less cases expose `n/a` when required, and legitimate zero remains numeric |
 | Docking (#50; F02/F03/F18/F19/F21) | Keep independent F18(a)–(d) fault and switch tests. For ports, cover same and different decks, coincident rotated footprint centres, exact and beyond-limit axial offsets, and diagonal rejection. Any aligned airlock satisfies check (c). Ports have no size cap. Hangar alignment remains pending F21 for eligible airlocks, with independent envelope and F19 checks: exact limits in both cardinal orientations, rejection of oblique-only fits, and deck limits. Include the 20×34 m visitor and a visitor exceeding former port caps. |
-| Performance (#51) | Independently calculated thrust/mass, empty/half/full/current range, separate fuel pools and charges, idle/cruise/jump power; rules file sets severity, default for perf checks is `warning`; verify warnings and rule-defined errors; until Luna answers, #51 must hold on F20 by returning a structured `pending F20` issue rather than outputting any excluded values, with no numeric stand-ins |
+| Performance (#51) | Independently calculated thrust/mass, empty/half/full/current range, separate fuel pools and charges, idle/cruise/jump power; rules file sets severity, default for perf checks is `warning`; verify warnings and rule-defined errors; F20 returns `n/a` and a structured `stat_unavailable` warning for uncomputable statistics |
 | Adapters (#52) | CLI/HTTP parity, exit/status mapping, clean JSON stdout, malformed/oversized input, no request path/URL loading, and import/export round trip |
 | Renderer (#53) | PNG dimensions/deck count, manifest and ZIP contents, repeated-output hashes, geometry checks and approved pixel comparisons |
 | Generator (#54) | Same seed/version/rules repeats exactly, call-order/thread independence if relevant, varied seeds and boundaries; every result uses the ordinary validator |

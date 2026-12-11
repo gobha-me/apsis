@@ -13,13 +13,13 @@ struct LoadFractions {
 
 enum class BlankType { ship, station };
 // An empty blueprint using active defaults and the minimum deck count. This
-// authoring source does not imply structural approval or assign F20 values.
+// authoring source leaves structural approval to validation.
 // Throws std::length_error if generation would exceed 4096 decks or 8 MiB of
 // deck names in total.
 Json blank_blueprint(const RulesSnapshot& rules, BlankType type = BlankType::ship);
 
 // DESIGN.md result envelope, including a freshly normalized definition and
-// current/empty/half/full performance. Imported caches are never authoritative.
+// current/empty/half/full performance. Unavailable metrics are reported as "n/a".
 Json perf(std::string_view bytes, const RulesSnapshot& rules,
           const SchemaSet& schemas, LoadFractions loads = {},
           InputLimits limits = {});

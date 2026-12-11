@@ -79,10 +79,11 @@ empty, half, and full scenarios, propellant and jump charges, endurance, and pow
 at idle, cruise, and jump. Optional fractions override current loads for the
 requested design; carried craft retain their own current loads. Performance
 findings use active rule severities, defaulting to `warning`; an active `error`
-fails the result. Formula failures reject with structured errors, except the
-exact pending-F20 evaluations in DESIGN.md: those emit `pending_F20` and omit
-the values, including dependent values, without numeric substitutes. Blank
-sources use active defaults and retain their structural validation report.
+fails the result. Invalid formulas reject with structured errors. Under F20/F22,
+**Luna, under owner delegation 2026-11-23** decided that statistics uncomputable because of
+zero mass or absent engines report `n/a` with `stat_unavailable` warnings.
+Blank sources use active defaults and retain their structural validation report.
+Zero-cell JSON blueprints are accepted as drafts with the active input bounds.
 `blank_blueprint` throws `std::length_error` if generation would exceed 4096
 decks or 8 MiB of deck names in total.
 

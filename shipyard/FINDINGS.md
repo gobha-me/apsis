@@ -149,29 +149,11 @@ does not enforce player affordability or treat 100M cr as a game budget ceiling.
 
 Owner pick, 2026-11-20 5:12 PM ET (Luna question card): "F10: reject with an error"
 
-**Interpretation:** An undefined or invalid formula rejects the design with a
-clear error, never a silent zero. Until Luna answers F20, F10 rejection excludes
-these evaluations: in zero-mass blank ships and blank stations, `acceleration`
-and `range` division by `mass`, `deltaV` division by `endMass` and ln(0), and
-`fuelToDryMassRatio` division by `dryMass`; in engine-less designs, including
-stations, full/current `burnSeconds` and `exhaustVelocity` division by zero
-`burnRate`. Open for Luna, not guessed. Do not assign a result or handling rule
-here.
-
-`index.html:formula` substitutes zero for missing variables, zero denominators,
-invalid logarithm input, and nonfinite results. This can make a bad formula look
-like a computed value. The v4 loader must reject malformed formulas, unknown
-variables/operators, and invalid arity (#49). At evaluation, missing variables,
-division by zero, invalid logarithm input, and nonfinite or otherwise undefined
-results reject the design with a clear formula error identifying its rule/path
-(#49/#51), except exactly the F20 evaluations listed above and below: zero-mass
-blank ships/stations' `acceleration` and `range` on `mass`, `deltaV` on `endMass`
-and ln(0), `fuelToDryMassRatio` on `dryMass`; and engine-less designs' full/current
-`burnSeconds` and `exhaustVelocity` on zero `burnRate`, including stations.
-Open for Luna, not guessed. Do not assign a result or handling rule here.
-Legitimate zero-thrust/no-drive values remain distinct from formula failures;
-neither zero nor an unavailable value may hide a failed calculation outside
-these unresolved F20 cases.
+The prototype substitutes zero for missing variables, zero denominators,
+invalid logarithms and nonfinite outcomes. The v4 loader rejects malformed
+formulas at startup. The evaluator reports invalid arithmetic with formula
+and output paths. The [F20 decision](#f20--zero-denominators-and-undefined-logarithms-in-blank-and-engine-less-designs)
+governs unavailable inputs. Independent errors still fail under F10.
 
 ## F11 — Access inside a multi-deck cargo hold
 
@@ -301,29 +283,18 @@ The independent active-rule deck cap and port's lack of a size envelope stay.
 
 ## F20 — Zero denominators and undefined logarithms in blank and engine-less designs
 
-**Open for Luna, not guessed.** How should v4 handle these evaluations?
+**Resolved by Luna, under owner delegation 2026-11-23.** Accept blank
+ship and station blueprints, including zero-cell JSON blueprints, under the
+existing schema and active bounds. Performance reports `n/a` when the lack
+of engines or zero mass makes a statistic uncomputable. Structural checks
+still report ordinary readiness findings on drafts.
 
-- In zero-mass blank ships and blank stations: `acceleration` and `range`
-  division by `mass` = 0; `deltaV` division by `endMass` = 0 and ln(0);
-  `fuelToDryMassRatio` division by `dryMass` = 0.
-- In engine-less designs, including stations: full/current `burnSeconds`
-  (`fuel/burnRate`, twice) and `exhaustVelocity` (`thrust/burnRate`, once)
-  division by `burnRate` = 0.
-
-Argus's instrumented prototype compilation of `createDesign('blank', 'ship')`
-and `createDesign('blank', 'station')` found, in each, four `acceleration` and
-four `range` zero-mass divisions, two `burnSeconds` and one `exhaustVelocity`
-zero-`burnRate` divisions, one `deltaV` zero-`endMass` division and one ln(0),
-and one `fuelToDryMassRatio` zero-`dryMass` division. Among the five canonical
-definitions, only Wayfarer Anchorage encounters these failures: the three
-`burnRate` evaluations. It is a ready station with no engines.
-
-F10 rejection excludes exactly the evaluations listed above until Luna answers;
-these pending-F20 formula cases must not reject a blank `build` or reject
-Wayfarer Anchorage. #51 must hold on F20 by returning a structured `pending F20`
-issue rather than outputting excluded values until Luna answers. Do not invent
-numeric stand-ins. Open for Luna, not guessed. Do not assign a result or handling
-rule here.
+The prototype evaluated zero-mass acceleration, range, delta-v and
+fuel-to-dry-mass ratio on blank ships and stations. It also evaluated burn
+time and exhaust velocity with zero burn rate on these drafts and on Wayfarer
+Anchorage, a structurally ready station. Resolved reports mark unavailable
+outputs and their dependencies with `stat_unavailable` warnings. F10 still
+rejects independent invalid arithmetic.
 
 ## F21 — Same-deck mapping and 1-cell measurement
 
@@ -341,15 +312,11 @@ count extended grapheme clusters under the active name cap. Input UTF-8 bytes
 are preserved without normalization. Deck names and migration-note limits
 remain separate decisions.
 
-The #49 loader boundary does not answer any open finding. The loader
-validates input shape and active-rule scalar/reference limits,
-then recomputes direct costs, capacities, and masses. It discards imported
-derived/validation caches and embedded rules as authority. Structural legality,
-carried-fit/empty-berth legality, readiness, performance, and docking remain
-unimplemented for #50/#51; exported readiness is unset with structured pending
-issues, including `pending_F20` for applicable blank/engine-less cases. No F20
-evaluation path or excluded numeric value is exposed. In
-particular, migration preserves Rustbucket's geometry without repairing it.
+The #78 portion of F22 is resolved by **Luna, under owner delegation 2026-11-23**.
+The loader accepts a zero-cell draft under its usual input bounds and computes
+direct totals. It discards imported caches and embedded rules as authority.
+The `perf` operation reports the F20 availability decision without provisional
+import findings. Migration preserves Rustbucket's geometry.
 
 Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
@@ -395,8 +362,7 @@ Performance advisories from the prototype, including Skiff's `no_cargo` and
 Rustbucket's power/fuel warnings, are deferred to #51. Complete readiness and
 jump readiness remain unset on structural success; structural failure sets
 ready false. Wayfarer's three excluded burn-rate formula evaluations remain
-nonblocking `pending_F20`, with no excluded values or numeric substitutes.
-The #49 blank-design F20 exclusions remain unchanged.
+unavailable-stat reports under the F20 decision.
 
 The prototype required structural validity, a reachable and clear visitor
 airlock, a clear approach, the size envelope, deck limits, and station crew
@@ -428,8 +394,7 @@ to those test callers.
 Multi-deck holds now use the optional `holds` records documented in
 [HOLDS.md](HOLDS.md). F11–F17 and F19 are resolved by
 Luna, under owner delegation 2026-11-23. Existing floor and catalogue material
-is counted once; no new volume capacity, mass or price is guessed. F20 and hangar F21
-remain pending in this unit; port F03/F21 is resolved. Earlier snapshots below retain their historical
+is counted once. Hangar F21 remains pending in this unit, and port F03/F21 is resolved. Earlier snapshots below retain their historical
 wording and do not supersede the resolved findings above.
 
 ## F24 — Performance implementation boundary and canonical comparison (#51)
@@ -472,18 +437,13 @@ carried Skiff; the prototype's parent issue list omitted it. This extra nested
 diagnostic uses the active severity and changes no canonical numeric result.
 Child formula failures reject the containing design under F10.
 
-Wayfarer Anchorage's historical full/current burnSeconds and exhaustVelocity
-fallback zeros become structured `pending_F20` issues with those values omitted.
-Its deltaV also remains omitted because exhaustVelocity is pending, rather than
-acquiring a fabricated zero. Blank ship/station sources likewise omit all F20
-zero-mass divisions and ln(0) results; pending issues identify each evaluation.
-Other formula failures still reject, including invalid independent operands
-beside an F20 exclusion. Complete readiness, jump readiness, and theoretical
-range are separate outputs. The blank source defaults to a ship; station
-creation is explicit, without editor history.
+Wayfarer Anchorage reports `n/a` for full/current burnSeconds, exhaustVelocity
+and dependent deltaV. Blank sources also report `n/a` for statistics affected by
+zero mass. Other formula failures still reject, including invalid independent
+operands. Readiness, jump readiness and theoretical range are separate outputs.
+The blank source defaults to a ship. Station creation is explicit.
 
-Five independent suites cover performance. F20 and hangar F21 remain pending; port F03/F21 is resolved above.
-Luna resolved F11–F17 and F19 under owner delegation on 2026-11-23.
+F20 is resolved by #78. Hangar F21 remains pending.
 
 ## F25 — Headless preview presentation and reference-scene boundary (#53)
 
@@ -512,7 +472,7 @@ length bounds.
 <summary>Historical rendering scope before the hold decisions</summary>
 
 Every rendered panel retains its blueprint index and name. This does not decide
-physical deck levels or hold numbering (F16). F11–F17, F19, F20, and hangar
+physical deck levels or hold numbering (F16). F11–F17, F19, and hangar
 F21 remain **Open for Luna, not guessed**; port F03/F21 alignment is resolved
 above. Unsupported holds remain pending through the existing validator, and
 rendering supplies no stand-in performance values.

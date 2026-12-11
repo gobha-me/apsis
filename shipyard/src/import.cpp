@@ -249,8 +249,6 @@ struct Importer {
         values["carriedCraft"] = Json::array();
         const auto number = [&values](std::string_view key) { return values.at(std::string(key)).get<double>(); };
         const auto add = [&values, &number](const std::string& key, double amount) { values[key] = number(key) + amount; };
-        bool no_modules = true, has_engine = false;
-        double burn_rate = 0;
         std::uint64_t min_x = rules.at("grid").at("w"), min_y = rules.at("grid").at("h"), max_x = 0, max_y = 0;
         bool has_geometry = false;
         for (std::size_t d = 0; d < blueprint.at("decks").size(); ++d) {
@@ -269,9 +267,6 @@ struct Importer {
             for (std::size_t m = 0; m < deck.at("modules").size(); ++m) {
                 const auto& module = deck.at("modules")[m];
                 const auto& part = *parts.at(module.at("type").get<std::string>());
-                no_modules = false;
-                has_engine = has_engine || part.value("system", std::string()) == "engine";
-                burn_rate += part.value("burnRate", 0.0);
                 add("cost", part.at("cost").get<double>());
                 add("componentMass", part.at("mass").get<double>());
                 add("space", part.at("space").get<double>());
@@ -334,26 +329,6 @@ struct Importer {
             if (it.value().is_number() && !std::isfinite(it.value().get<double>())) {
                 add_total_issue(error("nonfinite_total", "A direct total is not finite.", at("/derived", it.key())), path);
             }
-        }
-        if (performance_totals) return values;
-        Json pending = Json::array();
-        if (no_modules && number("floorCount") == 0 && number("dryMass") == 0 && number("currentMass") == 0) {
-            for (const auto* formula_name : {"acceleration", "range"}) {
-                pending.push_back({{"formula", formula_name}, {"operand", "mass"}});
-            }
-            pending.push_back({{"formula", "deltaV"}, {"operand", "endMass"}});
-            pending.push_back({{"formula", "deltaV"}, {"operand", "ln(0)"}});
-            pending.push_back({{"formula", "fuelToDryMassRatio"}, {"operand", "dryMass"}});
-        }
-        if (!has_engine && burn_rate == 0) {
-            for (const auto* scenario : {"full", "current"}) {
-                pending.push_back({{"formula", "burnSeconds"}, {"scenario", scenario}, {"operand", "burnRate"}});
-            }
-            pending.push_back({{"formula", "exhaustVelocity"}, {"operand", "burnRate"}});
-        }
-        if (!pending.empty()) {
-            detail::add_issue(issues, {"pending_F20", "warning", "pending F20: excluded formula results await Luna and remain unset.",
-                              path, {{"finding", "F20"}, {"issue", 51}, {"evaluations", std::move(pending)}}});
         }
         return values;
     } catch (const std::invalid_argument&) {
@@ -482,7 +457,7 @@ Result<ImportedDefinition> detail::import_parsed_definition(const Json& input,
         }
         if (!performance_totals) {
             detail::add_issue(importer.issues, {"pending_validation", "warning", "Imported cached results are discarded; structural validation and readiness await issue #50.", "/validation", {{"issue", 50}}});
-            detail::add_issue(importer.issues, {"pending_performance", "warning", "Performance is not evaluated by import or structural validation; call perf() for performance results.", "/derived", {{"issue", 51}, {"finding", "F20"}}});
+            detail::add_issue(importer.issues, {"pending_performance", "warning", "Performance is not evaluated by import or structural validation; call perf() for performance results.", "/derived", {{"issue", 51}}});
             detail::add_issue(importer.issues, {"pending_docking", "warning", "Docking alignment awaits the F21 convention.", "/derived", {{"issue", 50}, {"findings", {"F21"}}}});
         }
         sort_issues(importer.issues);

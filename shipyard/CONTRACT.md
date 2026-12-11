@@ -59,11 +59,11 @@ cargoMass, jumpFuelMass, and loadedMass for direct totals; `perf` evaluates
 performance formulas with the same checked evaluator.
 Missing operands, zero division, invalid logarithms, overflow, and nonfinite
 intermediates fail with a formula path; no zero fallback exists.
-Independent operands are checked even after another operand fails, so an F20
-exclusion cannot hide an unrelated formula failure. Applicable blank and
-engine-less cases return nonblocking `pending_F20` issues naming the excluded
-evaluations. No excluded F20 value or numeric stand-in is emitted; blank imports
-succeed with pending reports. See the performance contract below.
+Independent operands are checked even after another operand fails. Performance
+reports `n/a` when zero mass or absent engines prevent calculation, as decided by
+**Luna, under owner delegation 2026-11-23**. Import accepts a blank blueprint
+within the active bounds and recomputes direct totals. See the performance
+contract below.
 
 The local schema checker implements a bounded Draft 2020-12 vocabulary:
 $schema, $id (root only), $ref (bundled documents and JSON Pointers), $defs,
@@ -111,8 +111,8 @@ checks. Cached validation is discarded.
 `validation.ready` is false on structural failure and null on structural pass;
 `jumpReady` stays null in this structural operation; use `perf` for performance
 and readiness.
-Applicable `pending_F20` remains nonblocking and excluded values remain absent.
-No performance warnings or affordability checks are introduced here.
+Structural validation reports structural findings. Use `perf` to calculate
+performance and report unavailable statistics.
 
 CLI and HTTP always use default `ValidationOptions` and `DockOptions`; adapters
 never map request fields onto these switches. The types remain in the public
@@ -259,16 +259,20 @@ Performance checks read `validation.checks.<code>.severity`, defaulting to
 their own active severities. Malformed input, invalid rules, and non-F20 formula
 failures reject clearly; calculation failure returns null data.
 
-Until Luna answers F20, omit exactly the excluded undefined results: blank
-zero-mass ships/stations' acceleration and range division by `mass`, deltaV
-division by `endMass` and ln(0), and fuel-to-dry-mass ratio division by `dryMass`;
-engine-less designs' full/current burnSeconds and exhaustVelocity division by
-zero `burnRate`. Each case returns structured `pending_F20` details. DeltaV
-depending on omitted exhaustVelocity is also omitted with a pending dependency
-issue. No zero, null metric, NaN, string placeholder, or successful unavailable
-value substitutes for an excluded result. Other formula errors still reject,
-including unrelated errors beside an excluded operand. Legitimate computed
-zero-thrust/no-drive values remain numeric results.
+F20/F22 uses the decision from **Luna, under owner delegation 2026-11-23**.
+A zero mass can make acceleration, range, delta-v or fuel-to-dry-mass ratio
+uncomputable. An engine-less design may have unavailable full and current burn
+times or exhaust velocity. Delta-v follows the availability of exhaust
+velocity when its formula uses that dependency. The affected fields contain
+the literal JSON string `"n/a"` under both performance objects, with a
+`stat_unavailable` warning and affected formula paths. Dependent acceleration
+ratings and ship underpower assessments use `"n/a"` when they cannot be
+determined. A known power shortfall can still establish underpower. A station's
+ship underpower flag is false.
+
+F10 still rejects independent errors, including an invalid sibling or
+enclosing expression. Normal numeric results, including zero, retain their
+types.
 
 `blank_blueprint(rules)` creates a ship using active defaults and minimum deck
 count. `blank_blueprint(rules, BlankType::station)` creates a station explicitly.
@@ -276,8 +280,9 @@ Both throw `std::length_error` before allocating decks if generation would
 exceed 4096 decks or 8 MiB of UTF-8 deck names in total. These operational
 bounds apply only to blank generation.
 Serialize either with `canonical_json` and pass it to `perf`; no prior editor
-state is inherited. F20 does not reject these sources or Wayfarer Anchorage;
-ordinary structural issues remain inspectable. Performance retains normalized
+state is inherited. A JSON blueprint with zero cells follows the same draft
+path and respects the usual schema and active-rule bounds. Ordinary structural
+issues remain inspectable. Performance retains normalized
 hold records through load overrides and uses the actual floor and catalogue
 material described in [HOLDS.md](HOLDS.md).
 Ports use the resolved F03/F21 same-deck orthogonal centre rule. Hangar alignment remains pending F21.
@@ -285,8 +290,8 @@ Ports use the resolved F03/F21 same-deck orthogonal centre rule. Hangar alignmen
 The five independent performance suites cover all four scenarios, load
 overrides, carried loads and child-specific formula failures, all five explicit
 drive prices, active severity changes, separate ready/jumpReady/range outcomes,
-every F20 omission and dependency, and F10 rejection when an expression has
-both F20 and non-F20 errors. They compare the rules-defined values of the five
+F20 availability and its dependencies, and F10 rejection when an expression
+has independent arithmetic errors. They compare the rules-defined values of the five
 preserved v3 goldens. F24 records v4 differences.
 
 Computed comparisons use finite IEEE-754 binary64 values and absolute
