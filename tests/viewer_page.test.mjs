@@ -62,7 +62,7 @@ const settle = async () => {
   await new Promise(setImmediate);
 };
 
-async function openViewer(text, { status = 200, fetchError = null, contentLength = null } = {}) {
+async function openViewer(text, { status = 200, fetchError = null, contentLength = null, body = null } = {}) {
   const elements = new Map();
   const controls = [];
   for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/g)) {
@@ -94,11 +94,10 @@ async function openViewer(text, { status = 200, fetchError = null, contentLength
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
     if (fetchError) throw fetchError;
-    return {
-      ok: status >= 200 && status < 300, status,
-      headers: { get: (name) => name === 'content-length' ? contentLength : null },
-      text: async () => text,
-    };
+    return new Response(body ?? text, {
+      status,
+      headers: contentLength === null ? undefined : { 'content-length': contentLength },
+    });
   };
   globalThis.requestAnimationFrame = (callback) => {
     frameCallbacks.set(++nextFrame, callback);
@@ -608,6 +607,59 @@ if (process.argv.includes('--export-stdin')) {
     assert.ok(multibyte.length < limit);
     assert.ok(Buffer.byteLength(multibyte, 'utf8') > limit);
     assertRejected(await openViewer(multibyte, { contentLength: '1' }), /smaller than 32 MiB/);
+  });
+
+  await test('streamed responses stop at the documented byte boundary', async () => {
+    const limit = 32 * 1024 * 1024;
+    const valid = Buffer.from(JSON.stringify(sampleRun()), 'utf8');
+    const padding = Buffer.alloc(limit - valid.byteLength, 32);
+    const chunks = [valid, padding, Buffer.from(' '), Buffer.from(' ')];
+    for (const contentLength of [null, String(limit)]) {
+      let consumed = 0;
+      let cancelled = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (consumed === chunks.length) controller.close();
+          else controller.enqueue(chunks[consumed++]);
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 });
+      const page = await openViewer('', { body, contentLength });
+      assertRejected(page, /smaller than 32 MiB/);
+      assert.equal(consumed, 3, 'only chunks through the first over-limit byte are needed');
+      assert.equal(cancelled, true, 'remaining response data must be cancelled');
+    }
+    // A response exactly at the inclusive limit still loads.
+    const exactBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(valid);
+        controller.enqueue(padding);
+        controller.close();
+      },
+    });
+    const exact = await openViewer('', { body: exactBody, contentLength: String(limit) });
+    assert.equal(exact.get('status').className, '', exact.get('status').textContent);
+    assert.equal(exact.get('run').hidden, false);
+  });
+
+  await test('streamed valid UTF-8 split across chunks decodes as one export', async () => {
+    const run = sampleRun();
+    run.metadata.historyGap = 'Orbit: 🌍';
+    const bytes = Buffer.from(JSON.stringify(run), 'utf8');
+    const split = bytes.indexOf(Buffer.from('🌍', 'utf8')) + 1;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, split));
+        controller.enqueue(bytes.subarray(split, split + 1));
+        controller.enqueue(bytes.subarray(split + 1));
+        controller.close();
+      },
+    });
+    const page = await openViewer('', { body });
+    assert.equal(page.get('status').className, '', page.get('status').textContent);
+    assert.equal(page.get('run').hidden, false);
+    assert.equal(page.get('history-gap').textContent, run.metadata.historyGap);
+    assert.equal(page.get('hash').textContent, run.finalStateHash);
   });
 
   await test('file validation and recovery use the real file loader', async () => {
