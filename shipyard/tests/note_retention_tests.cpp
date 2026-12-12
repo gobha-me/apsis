@@ -12,8 +12,8 @@ constexpr const char *notice = "Older migration notes were dropped.";
 constexpr const char *compact = "\xE2\x80\xA6";
 constexpr const char *identity_note =
     "Imported rule identity differed; active v4 rules were applied and direct totals recomputed.";
-constexpr const char *v3_note =
-    "Migrated apsis-shipyard-v3 to apsis-shipyard-v4 with active rules; existing geometry, IDs, names, budget and loads retained.";
+constexpr const char *v3_note = // C6: changed because #147 (#81) changed the v3 migration note text
+    "Migrated apsis-shipyard-v3 to apsis-shipyard-v4. Kept the existing geometry, IDs, budget and loads. Normalized design names.";
 
 RulesSnapshot policy(const RulesSnapshot &active, const SchemaSet &schema,
                      int count, int length = 300) {
