@@ -593,6 +593,181 @@ class ReportPlanningTests(unittest.TestCase):
                 self.assertIn(diagnostic, manifest["error"])
                 self.assertFalse((output / "results.json").exists())
 
+    def test_report_rejects_contradictory_migration_versions(self):
+        for source_version, target_version, passed in (
+            (4, 4, True),
+            (0, 4, True),
+            (3, 3, True),
+            (4, 4, False),
+            (3, 3, False),
+        ):
+            with (
+                self.subTest(
+                    source=source_version, target=target_version, passed=passed
+                ),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                changed = response()
+                changed["data"]["migration"]["sourceVersion"] = source_version
+                changed["data"]["migration"]["targetVersion"] = target_version
+                if not passed:
+                    changed["pass"] = changed["data"]["structuralPass"] = False
+                    changed["status"] = "FAIL"
+                    issues = [
+                        {
+                            "code": "missing_airlock",
+                            "severity": "error",
+                            "path": "",
+                            "message": "Missing airlock",
+                            "details": {},
+                        }
+                    ]
+                    changed["issues"] = issues
+                    changed["data"]["definition"]["validation"].update(
+                        ready=False, issues=issues
+                    )
+                driver = Path(directory) / "adapter"
+                driver.write_bytes(b"fake")
+                output = Path(directory) / "report"
+                with (
+                    patch.object(
+                        report.subprocess,
+                        "run",
+                        return_value=subprocess.CompletedProcess(
+                            [], 0, json.dumps(changed).encode(), b""
+                        ),
+                    ),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(
+                        2,
+                        report.main(
+                            [
+                                str(SKIFF),
+                                "--driver",
+                                str(driver),
+                                "--output",
+                                str(output),
+                            ]
+                        ),
+                    )
+                manifest = json.loads((output / "manifest.json").read_text())
+                self.assertEqual("failed", manifest["status"])
+                self.assertIn("migration", manifest["error"])
+                self.assertEqual({output / "manifest.json"}, set(output.iterdir()))
+
+    def test_report_accepts_matching_migration_versions_for_each_candidate(self):
+        # The mocked adapter supplies definition data independently of the source
+        # shape; the report owns only the top-level version consistency check.
+        candidates = [
+            (b"\xef\xbb\xbf" + SKIFF.read_bytes(), 3, True),
+            (json.dumps(json.loads(SKIFF.read_bytes())["blueprint"]).encode(), 3, True),
+            (b'{"schema":"apsis-ship-definition-v4","blueprint":{}}', 4, True),
+            (b'{"schema":"apsis-shipyard-v4"}', 4, True),
+            (b"not json", None, False),
+            (b"[]", None, False),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            driver = root / "adapter"
+            driver.write_bytes(b"fake")
+            paths = []
+            outcomes = []
+            for index, (raw, version, passed) in enumerate(candidates):
+                source = root / f"source-{index}.json"
+                source.write_bytes(raw)
+                paths.append(str(source))
+                result = response()
+                if passed:
+                    result["data"]["migration"]["sourceVersion"] = version
+                else:
+                    result.update(
+                        {
+                            "pass": False,
+                            "status": "FAIL",
+                            "data": None,
+                            "issues": [
+                                {
+                                    "code": "invalid_json",
+                                    "severity": "error",
+                                    "path": "",
+                                    "message": "Invalid definition",
+                                    "details": {},
+                                }
+                            ],
+                        }
+                    )
+                outcomes.append(
+                    subprocess.CompletedProcess([], 0, json.dumps(result).encode(), b"")
+                )
+            output = root / "report"
+            with (
+                patch.object(report.subprocess, "run", side_effect=outcomes),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(
+                    0,
+                    report.main(
+                        [*paths, "--driver", str(driver), "--output", str(output)]
+                    ),
+                )
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual("completed", manifest["status"])
+            rows = json.loads((output / "results.json").read_text())["cases"]
+            for row, (_, version, passed) in zip(rows, candidates, strict=True):
+                self.assertEqual(passed, row["structuralPass"])
+                if passed:
+                    self.assertEqual(version, row["migration"]["sourceVersion"])
+                    self.assertEqual(4, row["migration"]["targetVersion"])
+                else:
+                    self.assertIsNone(row["migration"])
+
+    def test_report_rejects_definition_data_for_unrecognized_candidate_schema(self):
+        for raw in (
+            b"not json",
+            b"[]",
+            b'{"schema":[]}',
+            b'{"schema":"apsis-shipyard-v2"}',
+        ):
+            with (
+                self.subTest(raw=raw),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                driver = root / "adapter"
+                driver.write_bytes(b"fake")
+                source = root / "candidate.json"
+                source.write_bytes(raw)
+                output = root / "report"
+                with (
+                    patch.object(
+                        report.subprocess,
+                        "run",
+                        return_value=subprocess.CompletedProcess(
+                            [], 0, json.dumps(response()).encode(), b""
+                        ),
+                    ),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(
+                        2,
+                        report.main(
+                            [
+                                str(source),
+                                "--driver",
+                                str(driver),
+                                "--output",
+                                str(output),
+                            ]
+                        ),
+                    )
+                manifest = json.loads((output / "manifest.json").read_text())
+                self.assertEqual("failed", manifest["status"])
+                self.assertIn("migration", manifest["error"])
+                self.assertEqual({output / "manifest.json"}, set(output.iterdir()))
+
     def test_markdown_escapes_untrusted_names(self):
         self.assertEqual(
             "&lt;script&gt;&#124;&#96; line", report.markdown_text("<script>|`\nline")
@@ -745,6 +920,34 @@ class NativeReportTests(unittest.TestCase):
         self.assertEqual(
             ["unsupported_schema"], [issue["code"] for issue in cases[2]["issues"]]
         )
+
+    def test_report_migration_versions_follow_raw_and_wrapped_candidates(self):
+        source_v3 = json.loads(SKIFF.read_bytes())
+        completed = self.invoke(SKIFF.read_bytes())
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        source_v4 = json.loads(completed.stdout)["data"]["definition"]
+        candidates = (
+            source_v3,
+            source_v3["blueprint"],
+            source_v4,
+            source_v4["blueprint"],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = []
+            for index, document in enumerate(candidates):
+                path = root / f"candidate-{index}.json"
+                path.write_text(json.dumps(document))
+                paths.append(path)
+            results = self.run_report(root / "versions", *paths)
+        self.assertEqual(
+            [(3, 4), (3, 4), (4, 4), (4, 4)],
+            [
+                (row["migration"]["sourceVersion"], row["migration"]["targetVersion"])
+                for row in results["cases"]
+            ],
+        )
+        self.assertTrue(all(row["structuralPass"] for row in results["cases"]))
 
     def test_mixed_report_exports_readiness_and_totals(self):
         rustbucket = FIXTURES / "apsis-rustbucket-definition-v3.json"

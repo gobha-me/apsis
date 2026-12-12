@@ -333,12 +333,19 @@ using the exact, inclusive one-cell orthogonal bound in F03. Hangar check (c)
 continues to return `pending_F21` when a compatible exterior outward-facing
 airlock exists. Hangar rotation and envelope handling remain under F19.
 
-## F22 — Loader boundary and open prototype differences (#49)
+## F22 — Loader boundary and migration policy (#49)
 
 The name-length decision from **Luna, under owner delegation 2026-11-23**,
 resolves this portion of F22: blueprint names and ship/station default names
-count extended grapheme clusters under the active name cap. Input UTF-8 bytes
-are preserved without normalization. Deck names and migration-note text limits remain scalar-based.
+count extended grapheme clusters under the active name cap. The separate
+design-name trim/fallback decision from **Luna, under owner delegation
+2026-11-23** (#81) covers blank and spaces-only names. Trim surrounding
+ECMAScript whitespace (excluding rejected C0/DEL controls), use
+`Unnamed design` when the result is empty, and check the resulting name
+against the active cap. This applies to v3/v4 names including carried craft,
+and ship/station blank defaults. Remaining UTF-8 bytes are preserved without
+Unicode normalization. Deck names and migration notes remain untrimmed and
+use scalar-based text limits.
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -354,12 +361,8 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-- Label trimming and fallback remains **Open for Luna, not guessed** (#81).
-  The current loader preserves empty and whitespace-only labels without
-  trimming or a fallback; the prototype's `label()` returns
-  `v.trim()||fallback` (`index.html:3702`).
-- Migration-note overflow is resolved by **Luna, under owner delegation 2026-11-23**
-  (#82): keep the newest notes in order within the active count cap, reserving
+- **Luna, under owner delegation 2026-11-23** resolved migration-note overflow
+  (#82). Keep the newest notes in order within the active count cap, reserving
   one slot for a bounded dropped-history notice. A cap of one retains only
   the notice. The ordinary input text is validated before culling; duplicates
   retain spelling and relative order. V4's optional `migrationNotesDropped`
@@ -368,8 +371,7 @@ Unicode normalization occurs.
   or `…` if the text cap is shorter. A structured warning explains the retention
   and stable same-rules reimport does not duplicate the marker.
 
-None of F11–F17 or F19–F21 is answered by this scope boundary or these interim
-interpretations.
+F11–F17 and F19–F21 remain outside this scope.
 
 ## F23 — Validator implementation boundary and canonical comparison (#50)
 
@@ -1003,7 +1005,7 @@ deck mapping, distance measure, or reference point. An inclusive 1-cell limit
 is an interpretation pending this answer, not a settled rule. Keep F03's other
 requirements and F18's port checks; do not guess the missing convention.
 
-## F22 — Loader boundary and open prototype differences (#49)
+## F22 — Loader boundary and migration policy (#49)
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -1032,8 +1034,7 @@ a settled technical encoding contract:
   newest notes with `.slice(-maxMigrationNotes)` (`index.html:3766`). The choice
   remains open.
 
-None of F11–F17 or F19–F21 is answered by this scope boundary or these interim
-interpretations.
+F11–F17 and F19–F21 remain outside this scope.
 
 ## F23 — Validator implementation boundary and canonical comparison (#50)
 

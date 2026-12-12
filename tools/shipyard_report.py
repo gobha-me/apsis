@@ -261,6 +261,31 @@ def summarize(case: dict, response: dict, rules_hash: str) -> dict:
         or any(not isinstance(change, str) for change in migration["changes"])
     ):
         raise ReportError("adapter returned malformed migration metadata")
+    if migration is not None:
+        try:
+            candidate = strict_json(case["input"].decode("utf-8-sig"))
+        except (ValueError, RecursionError) as error:
+            raise ReportError(
+                "cannot verify migration metadata against candidate JSON"
+            ) from error
+        schema = candidate.get("schema") if isinstance(candidate, dict) else None
+        source_versions = {
+            "apsis-shipyard-v3": 3,
+            "apsis-ship-definition-v3": 3,
+            "apsis-shipyard-v4": 4,
+            "apsis-ship-definition-v4": 4,
+        }
+        expected_source = (
+            source_versions.get(schema) if isinstance(schema, str) else None
+        )
+        if (
+            expected_source is None
+            or migration["sourceVersion"] != expected_source
+            or migration["targetVersion"] != 4
+        ):
+            raise ReportError(
+                "adapter migration metadata disagrees with candidate schema or v4 target"
+            )
     return {
         **{key: value for key, value in case.items() if key != "input"},
         "status": response["status"],

@@ -30,13 +30,15 @@ Imported caches and embedded rules are discarded and replaced by active data.
 
 Migration-note overflow retains the newest ordinary notes in order and one
 bounded dropped-history notice within the active count and text limits.
-V4 exports set `migrationNotesDropped` when the first entry is this notice;
-a cap of one retains only the notice. Ordinary note text still validates
-before culling, and stable notes reimport identically. Decision:
-**Luna, under owner delegation 2026-11-23** (#82).
+V4 exports set `migrationNotesDropped` when the first entry is this notice.
+A cap of one retains only the notice. Import validates ordinary note text
+before culling, and stable notes reimport identically. **Luna, under owner
+delegation 2026-11-23** made the retention decision (#82).
 
-Rules are the sole balance authority. Names and budgets are never trimmed or
-clamped. `technicalLimits.maxBlueprintNameCharacters` is 80;
+Rules are the sole balance authority. Budgets are never clamped. Design names
+are trimmed before applying the name cap; an empty result becomes
+`Unnamed design` (including carried craft and blank-factory design defaults).
+`technicalLimits.maxBlueprintNameCharacters` is 80;
 `technicalLimits.maxBudgetInputCr` is 100000000, solely an input sanity limit.
 Blueprint and ship/station default names count extended grapheme clusters using
 vendored utf8proc, without Unicode normalization; generic schema, deck and note

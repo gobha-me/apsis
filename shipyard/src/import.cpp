@@ -133,7 +133,7 @@ struct Importer {
         }
     }
 
-    // Normalize only schema/default metadata, never geometry, labels or IDs.
+    // Normalize schema/default metadata and design names, never geometry, deck labels or IDs.
     void normalize(Json& blueprint, std::size_t depth, const std::string& path, int version) {
         if (depth > rules.at("limits").at("maxCarryDepth").get<std::size_t>()) {
             detail::add_issue(issues, error("carry_depth", "Carried craft nesting exceeds the active rules limit.", path));
@@ -163,7 +163,13 @@ struct Importer {
             }
         }
         const auto& limits = rules.at("limits");
-        check_text(blueprint.at("name"), rules.at("technicalLimits").at("maxBlueprintNameCharacters"),
+        auto& name = blueprint.at("name");
+        auto normalized = detail::normalize_design_name(name.get_ref<const std::string&>());
+        if (name != normalized) {
+            name = std::move(normalized);
+            change(at(path, "name") + ": normalized design name");
+        }
+        check_text(name, rules.at("technicalLimits").at("maxBlueprintNameCharacters"),
                    at(path, "name"), true);
         if (blueprint.at("budget").get<double>() > rules.at("technicalLimits").at("maxBudgetInputCr").get<double>()) {
             detail::add_issue(issues, error("field_limit", "Budget input exceeds the active technical sanity limit.", at(path, "budget")));
@@ -264,7 +270,7 @@ struct Importer {
             detail::add_issue(issues, error("invalid_next_id", "Next module ID must exceed all existing IDs and stay within the active rules limit.", at(path, "nextId")));
         }
         if (version == 3) {
-            constexpr std::string_view note = "Migrated apsis-shipyard-v3 to apsis-shipyard-v4 with active rules; existing geometry, IDs, names, budget and loads retained.";
+            constexpr std::string_view note = "Migrated apsis-shipyard-v3 to apsis-shipyard-v4. Kept the existing geometry, IDs, budget and loads. Normalized design names.";
             // If the conversion note is reused, only a new root identity note can move the suffix.
             const std::size_t pending = depth == 0 && note_fits(identity_note) &&
                 !has_retained_note(blueprint, identity_note) ? 1 : 0;
