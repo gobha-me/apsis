@@ -427,6 +427,108 @@ if (process.argv.includes('--export-stdin')) {
     assert.equal(page.requests.length, 2, 'selected-file reload must reuse that file');
   });
 
+  await test('reload targets a selected file even while its first read is pending', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    const reads = [];
+    const file = {
+      name: 'pending-run.json', size: Buffer.byteLength(source),
+      text: () => new Promise((resolve) => reads.push(resolve)),
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    assert.match(page.get('status').textContent, /Loading pending-run.json/);
+    assert.equal(page.get('run').hidden, true);
+    assert.ok(page.controls.every((control) => control.disabled));
+    page.get('reload').click();
+    await settle();
+    assert.equal(page.requests.length, 1, 'reload must not fall back to HTTP');
+    assert.equal(reads.length, 2, 'reload must read the selected file again');
+    assert.match(page.get('status').textContent, /Loading pending-run.json/);
+    reads[1](source);
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded pending-run.json/);
+    assert.equal(page.get('position').value, '0');
+    page.seek(2);
+    reads[0](source);
+    await settle();
+    assert.equal(page.get('position').value, '2', 'the older read cannot reset playback');
+    assert.equal(page.requests.length, 1);
+  });
+
+  await test('reload retries the selected file after a read error', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    let reads = 0;
+    const file = {
+      name: 'retry-run.json', size: Buffer.byteLength(source),
+      text: async () => {
+        if (++reads === 1) throw new Error('File read failed');
+        return source;
+      },
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    await settle();
+    assertRejected(page, /File read failed/);
+    page.get('reload').click();
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(page.requests.length, 1);
+    assert.match(page.get('status').textContent, /Loaded retry-run.json/);
+    assert.equal(page.get('run').hidden, false);
+    assert.equal(page.get('position').value, '0');
+  });
+
+  await test('reload preserves a newly selected invalid file instead of the previous successful file', async () => {
+    const source = JSON.stringify(sampleRun());
+    for (const [invalid, message] of [['{', /JSON/], ['{}', /apsis-viewer-v1/]]) {
+      const page = await openViewer(source);
+      await page.file(source, 'previous-run.json');
+      let reads = 0;
+      const file = {
+        name: 'invalid-run.json', size: Buffer.byteLength(invalid),
+        text: async () => { reads++; return invalid; },
+      };
+      page.get('run-file').files = [file];
+      page.get('run-file').dispatch('change');
+      await settle();
+      assertRejected(page, message);
+      page.get('reload').click();
+      await settle();
+      assert.equal(reads, 2);
+      assert.equal(page.requests.length, 1);
+      assertRejected(page, message);
+      await page.file(source, 'replacement-run.json');
+      assert.match(page.get('status').textContent, /Loaded replacement-run.json/);
+      assert.equal(page.get('position').value, '0');
+      assert.equal(page.get('run').hidden, false);
+    }
+  });
+
+  await test('an older local load cannot replace a newer selection or its reload source', async () => {
+    const source = JSON.stringify(sampleRun());
+    const page = await openViewer(source);
+    let finishOld;
+    const file = {
+      name: 'older-run.json', size: Buffer.byteLength(source),
+      text: () => new Promise((resolve) => { finishOld = resolve; }),
+    };
+    page.get('run-file').files = [file];
+    page.get('run-file').dispatch('change');
+    await page.file(source, 'newer-run.json');
+    page.seek(2);
+    finishOld(source);
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded newer-run.json/);
+    assert.equal(page.get('position').value, '2');
+    page.get('reload').click();
+    await settle();
+    assert.match(page.get('status').textContent, /Loaded newer-run.json/);
+    assert.equal(page.get('position').value, '0');
+    assert.equal(page.requests.length, 1);
+  });
+
   await test('derived observations and actual rescue events retain their separate sources and prices', async () => {
     const page = await openViewer(JSON.stringify(sampleRun()));
     assert.equal(page.get('timeline-count').textContent, '0 / 4 entries');
