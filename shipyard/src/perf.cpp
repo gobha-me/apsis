@@ -26,12 +26,13 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
     constexpr std::size_t max_deck_name_bytes = 8 * 1024 * 1024;
     const auto deck_count = active.at("limits").at("minDecks").get<std::uint64_t>();
     const auto& deck_name = defaults.at("deckName").get_ref<const std::string&>();
-    if (deck_count > max_generated_decks || deck_name.size() > max_deck_name_bytes / deck_count) {
+    const auto longest_name_bytes = deck_name.size() + 1 + std::to_string(deck_count).size();
+    if (deck_count > max_generated_decks || longest_name_bytes > max_deck_name_bytes / deck_count) {
         throw std::length_error("Blank blueprint exceeds the operational deck allocation limit.");
     }
     Json decks = Json::array();
     for (std::size_t d = 0; d < deck_count; ++d) {
-        decks.push_back({{"name", deck_name},
+        decks.push_back({{"name", deck_name + " " + std::to_string(d + 1)},
                          {"floors", Json::object()}, {"modules", Json::array()}});
     }
     return {{"schema", active.at("schemaIds").at("blueprint")},
