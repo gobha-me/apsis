@@ -82,48 +82,57 @@ void preserved(const Json &source, const Json &migrated) {
           "interfaces, budget or loads");
 }
 
-const Issue &pending_f20(const Result<ImportedDefinition> &result) {
-  const auto found = std::find_if(
-      result.issues.begin(), result.issues.end(), [](const Issue &entry) {
-        return entry.code == "pending_F20" || entry.code == "pending F20";
-      });
-  require(found != result.issues.end(),
-          "applicable import must report structured pending F20");
-  require(found->severity == "warning",
-          "pending F20 must not reject an inspectable import");
-  require(found->path == "/blueprint",
-          "pending F20 identifies the affected blueprint");
-  require(!found->message.empty(), "pending F20 must have a readable message");
-  require(found->details.at("finding") == "F20",
-          "structured finding identifier");
-  return *found;
+// C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+// Import no longer carries a provisional pending_F20 inventory. Availability is
+// a performance-only result, so import must report neither pending_F20 nor
+// stat_unavailable, and its pending_performance pointer no longer names F20.
+void no_performance_diagnostics(const Result<ImportedDefinition> &result) {
+  for (const auto &entry : result.issues) {
+    require(entry.code != "pending_F20" && entry.code != "pending F20" &&
+                entry.code != "stat_unavailable",
+            "import must not report performance-only diagnostic " +
+                entry.code + " at " + entry.path);
+    require(!entry.details.is_object() || !entry.details.contains("finding") ||
+                entry.details.at("finding") != "F20",
+            "import diagnostics no longer name F20: " + entry.code);
+  }
+  std::multiset<std::string> codes;
+  for (const auto &entry : result.issues)
+    codes.insert(entry.code + "@" + entry.path + ":" + entry.severity);
+  require(codes == std::multiset<std::string>{"pending_docking@/derived:warning",
+                                              "pending_performance@/derived:"
+                                              "warning",
+                                              "pending_validation@/validation:"
+                                              "warning"},
+          "a clean import reports exactly the three boundary advisories");
+  const auto performance = std::find_if(
+      result.issues.begin(), result.issues.end(),
+      [](const Issue &entry) { return entry.code == "pending_performance"; });
+  require(performance->details == Json{{"issue", 51}},
+          "pending_performance points only at the perf operation");
 }
 
-std::set<std::string> evaluation_set(const Json &evaluations) {
-  require(evaluations.is_array(), "pending evaluations are structured entries");
-  std::set<std::string> values;
-  for (const auto &evaluation : evaluations)
-    values.insert(canonical_json(evaluation));
-  require(values.size() == evaluations.size(),
-          "pending evaluations are not duplicated");
+// Direct totals of an empty blueprint are ordinary numeric zeroes; no "n/a"
+// enters the imported definition because import computes no ratios.
+Json blank_totals() {
+  Json values = Json::object();
+  for (const auto *key :
+       {"cost", "mass", "dryMass", "currentMass", "structureMass",
+        "componentMass", "space", "floorCount", "widthM", "lengthM", "areaM2",
+        "cargo", "hidden", "fuel", "sublightFuel", "rating", "shield",
+        "weapon", "crewCapacity", "passengers", "service", "lifeReserve",
+        "berthCount", "shuttleCount", "carriedMass", "carriedCurrentMass",
+        "carriedDryMass", "carriedCost", "powerUse", "powerSupply"})
+    values[key] = 0;
+  values["deckCount"] = 1;
+  values["carriedCraft"] = Json::array();
   return values;
 }
 
-Json burn_evaluations() {
-  return Json::array(
-      {{{"formula", "burnSeconds"},
-        {"scenario", "full"},
-        {"operand", "burnRate"}},
-       {{"formula", "burnSeconds"},
-        {"scenario", "current"},
-        {"operand", "burnRate"}},
-       {{"formula", "exhaustVelocity"}, {"operand", "burnRate"}}});
-}
-
 void no_excluded_values(const Json &value) {
-  // No performance implementation is supplied by #49. Excluded F20 results must
-  // be absent, including nested scenario results; null/zero are not
-  // substitutes.
+  // Import evaluates no performance formulas. Performance metrics must be
+  // absent from imported totals, including nested scenario results; null,
+  // zero and "n/a" are all perf() results, not import results.
   constexpr std::array excluded{"acceleration", "range",
                                 "burnSeconds",  "exhaustVelocity",
                                 "deltaV",       "fuelToDryMassRatio"};
@@ -335,45 +344,70 @@ int main() {
   for (const char *type : {"ship", "station"}) {
     suite.run(
         std::string("blank ") + type +
-            ": exact pending F20 cases, no excluded values",
+            ": exact round trip, ordinary zero totals, no perf diagnostics",
         [&] {
-          const auto imported = import_definition(canonical_json(blank(type)),
-                                                  active, schema_set);
-          require(imported.ok(),
-                  "blank imports must succeed while F20 is pending");
-          auto expected = burn_evaluations();
-          for (const char *formula : {"acceleration", "range"}) {
-            expected.push_back({{"formula", formula}, {"operand", "mass"}});
-          }
-          expected.push_back({{"formula", "deltaV"}, {"operand", "endMass"}});
-          expected.push_back({{"formula", "deltaV"}, {"operand", "ln(0)"}});
-          expected.push_back(
-              {{"formula", "fuelToDryMassRatio"}, {"operand", "dryMass"}});
-          require(
-              evaluation_set(pending_f20(imported).details.at("evaluations")) ==
-                  evaluation_set(expected),
-              "blank pending report names exactly the agreed F20 exclusions");
-          no_excluded_values(imported.value->definition.at("derived"));
+          const auto source = blank(type);
+          const auto imported =
+              import_definition(canonical_json(source), active, schema_set);
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(imported.ok(), "a zero-cell blueprint imports as a draft");
+          const auto &definition = imported.value->definition;
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(definition.at("blueprint") == source,
+                  "blank blueprint is preserved exactly, with no cells added");
+          require(definition.at("blueprint").at("buildType") == type,
+                  "blank build type preserved");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(definition.at("derived") == blank_totals(),
+                  "blank direct totals are exact numeric zeroes: " +
+                      canonical_json(definition.at("derived")));
+          require(definition.at("validation").at("ready").is_null(),
+                  "import does not claim structural approval for a blank");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          no_performance_diagnostics(imported);
+          no_excluded_values(definition.at("derived"));
+
+          const auto serialized = canonical_json(definition);
+          const auto reimported =
+              import_definition(serialized, active, schema_set);
+          require(reimported.ok(), "exported blank reimports");
+          require(canonical_json(reimported.value->definition) == serialized,
+                  "blank v4 round trip is byte-identical");
+          require(reimported.value->migration.changes.empty(),
+                  "blank v4 reimport makes no migration changes");
+          no_performance_diagnostics(reimported);
         });
   }
 
   suite.run(
-      "Wayfarer and a nonblank engine-less ship report only burnRate F20 "
-      "exclusions",
+      "Wayfarer and a nonblank engine-less ship import without F20 "
+      "diagnostics",
       [&] {
         auto ship = blank();
         ship["decks"][0]["floors"] = {{"0,0", true}};
         for (const auto &source : {fixture(fixtures[3]), ship}) {
           const auto imported =
               import_definition(canonical_json(source), active, schema_set);
-          require(imported.ok(),
-                  "engine-less import must succeed without guessed F20 values");
-          require(evaluation_set(pending_f20(imported).details.at(
-                      "evaluations")) == evaluation_set(burn_evaluations()),
-                  "engine-less pending report names full/current burnSeconds "
-                  "and exhaustVelocity only");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(imported.ok(), "engine-less import succeeds");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          no_performance_diagnostics(imported);
           no_excluded_values(imported.value->definition.at("derived"));
+          const auto &derived = imported.value->definition.at("derived");
+          require(derived.at("dryMass").get<double>() > 0,
+                  "nonblank engine-less designs keep positive direct mass");
+          require(derived.at("floorCount").get<double>() >= 1,
+                  "nonblank control has floors");
         }
+        const auto single = import_definition(canonical_json(ship), active,
+                                              schema_set);
+        const auto &derived = single.value->definition.at("derived");
+        require(derived.at("floorCount") == 1 &&
+                    derived.at("structureMass") ==
+                        active.data().at("floor").at("mass") &&
+                    derived.at("dryMass") == derived.at("structureMass") &&
+                    derived.at("cost") == active.data().at("floor").at("cost"),
+                "a single floor has exact ordinary direct totals");
       });
 
   suite.run(

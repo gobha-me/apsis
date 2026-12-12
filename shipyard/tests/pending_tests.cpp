@@ -1,5 +1,7 @@
 #include "dock_test_support.hpp"
 
+#include <apsis/shipyard/perf.hpp>
+
 #include <set>
 #include <vector>
 
@@ -56,35 +58,22 @@ void no_excluded_values(const Json &derived) {
   }
 }
 
-void pending_f20(const Json &report, bool zero_mass) {
-  const auto &item = find_issue(report, "pending_F20");
+// C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+// Former pending_f20(report, zero_mass) required an import-time pending_F20
+// inventory. Structural reports now carry no performance availability at all:
+// unavailable statistics are reported only by perf() as stat_unavailable.
+// The nonblocking pending_performance pointer and the absence of formula
+// rejections remain required.
+void performance_separated(const Json &report) {
+  for (const auto *code : {"pending_F20", "stat_unavailable", "formula_error",
+                           "nonfinite_total"})
+    require(!has_issue(report, code),
+            std::string("Structural reports carry no performance result: ") +
+                code);
+  const auto &item = find_issue(report, "pending_performance");
   require(item.at("severity") == "warning" &&
-              item.at("details").at("finding") == "F20" &&
-              item.at("details").at("issue") == 51,
-          "F20 must remain a nonblocking structured pending report");
-  const auto &evaluations = item.at("details").at("evaluations");
-  std::set<std::string> actual;
-  for (const auto &evaluation : evaluations) {
-    const auto key = evaluation.at("formula").get<std::string>() + "/" +
-                     evaluation.at("operand").get<std::string>() + "/" +
-                     evaluation.value("scenario", std::string());
-    require(actual.insert(key).second,
-            "F20 evaluation identities must be unique");
-  }
-  std::set<std::string> expected{"burnSeconds/burnRate/full",
-                                 "burnSeconds/burnRate/current",
-                                 "exhaustVelocity/burnRate/"};
-  if (zero_mass) {
-    for (const auto *key :
-         {"acceleration/mass/", "range/mass/", "deltaV/endMass/",
-          "deltaV/ln(0)/", "fuelToDryMassRatio/dryMass/"})
-      expected.insert(key);
-  }
-  require(actual == expected, "F20 must name exactly the excluded evaluations");
-  for (const auto &issue : report.at("issues"))
-    require(issue.at("code") != "formula_error" &&
-                issue.at("code") != "nonfinite_total",
-            "Pending F20 must not become a formula rejection");
+              item.at("details") == Json{{"issue", 51}},
+          "Structural reports point to perf() without an F20 inventory");
 }
 
 void port_alignment_rejected(const Json &report) {
@@ -239,7 +228,7 @@ int main() {
   });
 
   suite.run(
-      "blank ships and stations retain F20 pending without numeric substitutes",
+      "blank ships and stations report ordinary structure; n/a stays in perf",
       [&] {
         for (const auto *build_type : {"ship", "station"}) {
           const auto bytes = blank(build_type).dump();
@@ -247,34 +236,56 @@ int main() {
           require(loaded.ok(),
                   "A blank design must import without formula rejection");
           const Json import_report = {{"issues", loaded.issues}};
-          pending_f20(import_report, true);
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          performance_separated(import_report);
           no_excluded_values(loaded.value->definition.at("derived"));
           const auto report = validate(bytes, active, schema);
-          pending_f20(report, true);
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          performance_separated(report);
           require(
               !report.at("data").is_null() &&
                   has_issue(report, "required_system"),
               "Blank validation must retain its inspectable structural report");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(report.at("pass") == false &&
+                      report.at("data").at("structuralPass") == false,
+                  "Missing required systems still fail ordinary structure");
+          for (const auto &item : report.at("issues"))
+            require(item.at("severity") != "error" ||
+                        item.at("code") == "required_system" ||
+                        item.at("code") == "missing_airlock",
+                    "A blank's only structural errors are missing required "
+                    "systems and airlock: " +
+                        item.dump());
           no_excluded_values(report.at("data").at("definition").at("derived"));
+          // Performance-only separation: the same bytes report n/a in perf().
+          const auto performance = perf(bytes, active, schema);
+          require(!performance.at("data").is_null() &&
+                      has_issue(performance, "stat_unavailable") &&
+                      !has_issue(performance, "pending_F20"),
+                  "perf() alone reports the blank's unavailable statistics");
         }
       });
 
   suite.run(
-      "Wayfarer passes structure with exactly its three F20 exclusions", [&] {
+      "Wayfarer passes structure without performance diagnostics", [&] {
         const auto report = validate(host.dump(), active, schema);
         require(report.at("pass") == true &&
                     report.at("data").at("structuralPass") == true,
-                "Engine-less Wayfarer must not fail for pending burn-rate "
-                "formulas");
-        pending_f20(report, false);
+                "Engine-less Wayfarer must not fail for burn-rate formulas");
+        // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+        performance_separated(report);
+        for (const auto &item : report.at("issues"))
+          require(item.at("severity") == "warning",
+                  "Wayfarer structural report has no errors: " + item.dump());
         no_excluded_values(report.at("data").at("definition").at("derived"));
       });
 
   suite.run(
-      "resolved port alignment preserves independent F20 import advisories",
+      "resolved port alignment preserves independent import advisories",
       [&] {
         // Permit an engine-less visitor so both otherwise valid participants
-        // produce F20 findings, rather than only the station producing one.
+        // are engine-less, rather than only the station.
         auto data = dock_test::orthogonal_rules(active, schema).data();
         data["validation"]["requiredSystems"]["ship"] =
             Json::array({"bridge", "reactor", "lifeSupport"});
@@ -297,10 +308,12 @@ int main() {
           for (const auto *participant : {&checked_host, &checked_visitor}) {
             require(participant->at("pass") == true,
                     "Unrelated formula exclusions cannot mask structural validity");
-            pending_f20(*participant, false);
+            // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+            performance_separated(*participant);
             no_excluded_values(
                 participant->at("data").at("definition").at("derived"));
-            for (const auto *code : {"pending_F20", "pending_performance"}) {
+            // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+            for (const auto *code : {"pending_performance"}) {
               auto item = find_issue(*participant, code);
               require(item.at("severity") == "warning",
                       "Import advisories are nonblocking");
@@ -321,7 +334,10 @@ int main() {
             require(report.at("pass") == pass &&
                         report.at("status") == (pass ? "PASS" : "FAIL") &&
                         report.at("data").at("pending") == false &&
-                        !has_issue(report, "pending_F21"),
+                        !has_issue(report, "pending_F21") &&
+                        // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                        !has_issue(report, "pending_F20") &&
+                        !has_issue(report, "stat_unavailable"),
                     "Resolved port certification depends on matching, not F20");
             for (const auto *check : {"a", "b", "d"})
               require(checks.at(check).at("status") == "PASS",

@@ -32,7 +32,11 @@ void compare_baseline(const Json &actual, const Json &expected,
     for (const auto &[key, value] : expected.items()) {
       const auto child_path = path + "/" + key;
       if (engine_less && excluded.contains(child_path)) {
-        require(!actual.contains(key), child_path + " must be omitted for F20");
+        // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+        require(actual.contains(key) && actual.at(key) == "n/a",
+                child_path + " must be exactly \"n/a\" for F20, got " +
+                    (actual.contains(key) ? actual.at(key).dump()
+                                          : std::string("<absent>")));
         continue;
       }
       require(actual.contains(key), "Missing baseline metric " + child_path);

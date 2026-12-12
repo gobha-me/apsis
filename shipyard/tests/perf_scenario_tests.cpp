@@ -6,6 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace {
 using namespace test;
@@ -308,24 +310,61 @@ int main() {
   suite.run("positive loaded mass cannot mask zero dry mass in space", [&] {
     auto data = active.data();
     data["formulas"]["dryMass"] = 0;
-    const auto check = [&](const RulesSnapshot &policy, std::string_view metric) {
+    const auto check = [&](const RulesSnapshot &policy,
+                           const std::vector<std::string> &unavailable,
+                           const std::vector<std::string> &computed) {
       const auto imported = import_definition(wren, policy, schema);
       require(imported.ok() &&
                   imported.value->definition.at("derived").at("dryMass") == 0 &&
                   imported.value->definition.at("derived").at("currentMass") > 0,
               "The fitted Wren still carries fuel under the zero dry-mass rule");
       const auto report = perf(wren, policy, schema);
-      rejected_formula(report);
-      const auto &error = finding(report, "formula_error");
-      require(error.at("path") == "/formulas/" + std::string(metric) &&
-                  error.at("details").at("denominator") == 0 &&
-                  error.at("details").at("outputPath") ==
-                      "/performance/scenarios/current/" + std::string(metric),
-              "The space metric must report its own zero-mass division");
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+      require(report.at("data").is_object() &&
+                  std::none_of(report.at("issues").begin(),
+                               report.at("issues").end(),
+                               [](const Json &item) {
+                                 return item.at("code") == "formula_error";
+                               }),
+              "Zero dry mass makes space statistics unavailable, not invalid");
+      const auto &performance = report.at("data").at("performance");
+      for (const auto *scenario : {"current", "empty", "half", "full"}) {
+        const auto &values = performance.at("scenarios").at(scenario);
+        for (const auto &metric : unavailable) {
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(values.at(metric) == "n/a",
+                  "Zero dry mass space metric is exactly n/a: " + metric);
+          const auto path = "/performance/scenarios/" + std::string(scenario) +
+                            "/" + metric;
+          const auto warning = std::find_if(
+              report.at("issues").begin(), report.at("issues").end(),
+              [&](const Json &item) {
+                return item.at("code") == "stat_unavailable" &&
+                       item.at("path") == path;
+              });
+          require(warning != report.at("issues").end() &&
+                      warning->at("severity") == "warning" &&
+                      warning->at("details").at("evaluations").size() == 1 &&
+                      warning->at("details").at("evaluations")[0].at(
+                          "formulaPath") == "/formulas/" + metric &&
+                      warning->at("details").at("evaluations")[0].at(
+                          "denominator") == 0,
+                  "The space metric reports its own zero-mass division: " +
+                      path);
+        }
+        for (const auto &metric : computed)
+          require(values.at(metric).is_number(),
+                  "The thrust-only control stays numeric: " + metric);
+      }
+      require(performance.at("scenarios").at("current").at("mass").get<double>() > 0,
+              "Positive loaded current mass does not mask zero dry mass");
+      for (const auto &metric : unavailable)
+        require(performance.at(metric) == "n/a",
+                "Current-scenario copy is n/a: " + metric);
     };
-    check(replacement(data, schema), "acceleration");
+    check(replacement(data, schema), {"acceleration", "range"}, {});
     data["formulas"]["acceleration"] = "thrust";
-    check(replacement(data, schema), "range");
+    check(replacement(data, schema), {"range"}, {"acceleration"});
   });
 
   suite.run("an F20 operand does not hide an independent formula failure", [&] {
@@ -361,22 +400,68 @@ int main() {
                     "/performance/scenarios/current/acceleration",
             "The outer division reports the independently evaluated zero");
 
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    // Swapped: 0 / (thrust / mass). On a blank, thrust is 0, so the divisor
+    // is zero for every admissible mass. That is an independent F10 failure,
+    // not an unavailable statistic.
     data["formulas"]["acceleration"] =
         Json::array({"div", zero, pending_mass_division});
-    const auto pending_rules = replacement(data, schema);
-    const auto pending = perf(source, pending_rules, schema);
-    require(pending.at("data").is_object() &&
-                !pending.at("data").at("performance").contains("acceleration"),
-            "The swapped operands leave acceleration pending");
-    const auto &issues = pending.at("issues");
+    const auto swapped_rules = replacement(data, schema);
+    const auto swapped = perf(source, swapped_rules, schema);
+    rejected_formula(swapped);
+    const auto &swapped_error = finding(swapped, "formula_error");
+    require(std::none_of(swapped.at("issues").begin(),
+                         swapped.at("issues").end(),
+                         [](const Json &entry) {
+                           return entry.at("code") == "stat_unavailable" &&
+                                  entry.at("path") ==
+                                      "/performance/scenarios/current/"
+                                      "acceleration";
+                         }) &&
+                std::any_of(swapped.at("issues").begin(),
+                            swapped.at("issues").end(),
+                            [](const Json &entry) {
+                              return entry.at("code") == "formula_error" &&
+                                     entry.at("path") ==
+                                         "/formulas/acceleration" &&
+                                     entry.at("details").at("operator") ==
+                                         "div" &&
+                                     entry.at("details").at("denominator") ==
+                                         0 &&
+                                     entry.at("details").at("outputPath") ==
+                                         "/performance/scenarios/current/"
+                                         "acceleration";
+                            }),
+            "A divisor equivalent to zero for every mass is F10: " +
+                swapped_error.dump());
+
+    // A divisor 1 / mass whose zero really depends on the zero mass: some
+    // admissible mass makes it nonzero, so acceleration is n/a.
+    data["formulas"]["acceleration"] =
+        Json::array({"div", zero, Json::array({"div", 1, "mass"})});
+    const auto dependent_rules = replacement(data, schema);
+    const auto dependent = perf(source, dependent_rules, schema);
+    require(dependent.at("data").is_object() &&
+                std::none_of(dependent.at("issues").begin(),
+                             dependent.at("issues").end(),
+                             [](const Json &entry) {
+                               return entry.at("code") == "formula_error";
+                             }),
+            "A mass-dependent divisor leaves the design inspectable");
+    require(dependent.at("data").at("performance").at("acceleration") == "n/a",
+            "The mass-dependent divisor makes acceleration n/a");
+    const auto &issues = dependent.at("issues");
     require(
         std::any_of(issues.begin(), issues.end(),
                     [](const Json &entry) {
-                      return entry.at("code") == "pending_F20" &&
+                      return entry.at("code") == "stat_unavailable" &&
                              entry.at("path") ==
-                                 "/performance/scenarios/current/acceleration";
+                                 "/performance/scenarios/current/acceleration" &&
+                             entry.at("details").at("evaluations").size() == 1 &&
+                             entry.at("details").at("evaluations")[0].at(
+                                 "formulaPath") == "/formulas/acceleration/2";
                     }),
-        "The pending diagnostic identifies current acceleration");
+        "The unavailable diagnostic identifies the inner mass division");
   });
 
   suite.run(

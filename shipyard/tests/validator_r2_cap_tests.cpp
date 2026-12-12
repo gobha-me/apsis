@@ -85,7 +85,10 @@ int main() {
   suite.run("N16: combining two uncapped designs retains the shared prefix", [&] {
     const auto host_report = validate(host.dump(), active, schema);
     const auto ship_report = validate(ship.dump(), active, schema);
-    require(host_report.at("issues").size() == 68 &&
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    // The engine-less host lost its obsolete pending_F20 import warning: 68 -> 67.
+    require(host_report.at("issues").size() == 67 &&
+                !has_issue(host_report, "pending_F20") &&
                 ship_report.at("issues").size() == 67 &&
                 count(host_report, "module_overlap") == 66 &&
                 count(ship_report, "module_overlap") == 66 &&
@@ -97,10 +100,11 @@ int main() {
     require(report.at("issues").size() == 128,
             "combined structural truncation must preserve 127 issues and marker");
     // The structural temporary contains 127 overlaps plus its marker. The
-    // public shared cap also includes three earlier import warnings, leaving
-    // 124 overlap slots; these warnings must not be silently discarded.
-    require(count(report, "module_overlap") == 124 &&
-                count(report, "pending_F20") == 1 &&
+    // public shared cap also includes two earlier import warnings, leaving
+    // 125 overlap slots; these warnings must not be silently discarded.
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    require(count(report, "module_overlap") == 125 &&
+                count(report, "pending_F20") == 0 &&
                 count(report, "pending_performance") == 2,
             "combined diagnostics must retain the overlap prefix and import warnings");
   });
@@ -110,9 +114,10 @@ int main() {
     options.structural = false;
     const auto report = dock_at_port(host, ship, active, schema, options);
     terminal_marker(report, "dock");
-    require(report.at("issues").size() == 4 &&
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    require(report.at("issues").size() == 3 &&
                 count(report, "module_overlap") == 0 &&
-                count(report, "pending_F20") == 1 &&
+                count(report, "pending_F20") == 0 &&
                 count(report, "pending_performance") == 2,
             "disabled structural reporting must still retain the terminal marker");
   });
@@ -120,10 +125,13 @@ int main() {
   suite.run("port-only clearance shares the issue cap", [&] {
     // Both designs have one reactor in their original fixtures. Twelve host
     // reactors and eleven visitor reactors produce 66 + 55 pairwise
-    // overlaps. Two additional independent pairs bring this to 123 ordinary
+    // overlaps. Three additional independent pairs bring this to 124 ordinary
     // findings.
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    // Setup moved: the shared cap now holds two import advisories instead of
+    // three, so one more ordinary pair (at 10,7) keeps the exact 127 boundary.
     auto station = twelve_reactors(orthogonal_station());
-    for (int x : {4, 6}) {
+    for (int x : {4, 6, 10}) {
       add_module(station, "microReactor", x, 7);
       add_module(station, "microReactor", x, 7);
     }
@@ -159,26 +167,28 @@ int main() {
 
     DockOptions no_matching;
     no_matching.matchingAirlock = false;
-    for (int pairs : {2, 3}) {
-      if (pairs == 3) {
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    for (int pairs : {3, 4}) {
+      if (pairs == 4) {
         add_module(station, "microReactor", 8, 7);
         add_module(station, "microReactor", 8, 7);
       }
       const auto overlaps = 121 + pairs;
       const auto control =
           dock_at_port(station, ship, *relaxed.value, schema, no_matching);
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
       require(control.at("pass") == true &&
                   control.at("data").at("checks").at("c").at("status") ==
                       "DISABLED" &&
                   count(control, "module_overlap") == std::size_t(overlaps) &&
-                  count(control, "pending_F20") == 1 &&
+                  count(control, "pending_F20") == 0 &&
                   count(control, "pending_performance") == 2 &&
-                  control.at("issues").size() == std::size_t(overlaps + 3),
-              "Ordinary warnings and the three import advisories fit below "
+                  control.at("issues").size() == std::size_t(overlaps + 2),
+              "Ordinary warnings and the two import advisories fit below "
               "the cap");
 
       const auto report = dock_at_port(station, ship, *relaxed.value, schema);
-      if (pairs == 2) {
+      if (pairs == 3) {
         // Exactly 127 warnings fit. The new finding uses the same budget
         // whether it comes from ordinary validation or port-only
         // inspection.
@@ -192,7 +202,8 @@ int main() {
                       checks.at("c").at("details").at("alignedAirlockCount") ==
                           1 &&
                       candidate.at("issues").size() == 127 &&
-                      count(candidate, "module_overlap") == 123 &&
+                      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                      count(candidate, "module_overlap") == 124 &&
                       count(candidate, "blocked_approach") == 1 &&
                       !has_issue(candidate, "issues_truncated"),
                   "The 127th warning must fit without duplicating ordinary "
@@ -211,8 +222,9 @@ int main() {
                                {"rule", "/validation/checks/blocked_approach"}},
                   "The retained warning identifies the uniquely aligned "
                   "airlock");
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
           require(checks.at("a").at("details").at("structuralIssues").size() ==
-                      124,
+                      125,
                   "The nested structural list also retains exactly one "
                   "clearance warning");
         }
@@ -220,8 +232,9 @@ int main() {
         // With one more ordinary overlap, including the supplemental
         // warning exceeds the shared cap. Warning-only inputs now fail.
         terminal_marker(report, "dock");
+        // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
         require(report.at("issues").size() == 128 &&
-                    count(report, "pending_F20") == 1 &&
+                    count(report, "pending_F20") == 0 &&
                     count(report, "pending_performance") == 2,
                 "Truncation preserves the shared budget and import advisories");
         for (const auto &item : report.at("issues"))
@@ -239,23 +252,26 @@ int main() {
                         "DISABLED" &&
                     disabled.at("data").at("checks").at("c").at("status") ==
                         "PASS" &&
-                    disabled.at("issues").size() == 3,
+                    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                    disabled.at("issues").size() == 2,
                 "Disabling structural prevents the supplemental warning, "
                 "not alignment");
       }
     }
     // The temporary structural list has its own 127-diagnostic boundary
     // even when (a) is disabled and only the import advisories are public.
-    // Three further disjoint reactor pairs bring 124 ordinary findings to
+    // Two further disjoint reactor pairs bring 125 ordinary findings to
     // exactly 127; none alters the visitor's alignment or blocked approach.
-    for (int x : {4, 6, 8}) {
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    // Setup moved: the earlier loop now ends at 125 rather than 124.
+    for (int x : {4, 6}) {
       add_module(station, "microReactor", x, 9);
       add_module(station, "microReactor", x, 9);
     }
     for (int total : {127, 128}) {
       if (total == 128) {
-        add_module(station, "microReactor", 10, 9);
-        add_module(station, "microReactor", 10, 9);
+        add_module(station, "microReactor", 8, 9);
+        add_module(station, "microReactor", 8, 9);
       }
       const auto host_validation = validate(station.dump(), *relaxed.value, schema);
       require(host_validation.at("pass") == true &&
@@ -284,14 +300,16 @@ int main() {
                                     return item.at("code") == "module_overlap" &&
                                            item.at("severity") == "warning";
                                   }) &&
-                      report.at("issues").size() == 3,
+                      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                      report.at("issues").size() == 2,
                   "A disabled structural check must not spend a diagnostic "
                   "slot on supplemental clearance, even at its exact cap");
         } else {
           terminal_marker(report, "dock");
-          require(report.at("issues").size() == 4 &&
+          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+          require(report.at("issues").size() == 3 &&
                       count(report, "module_overlap") == 0 &&
-                      count(report, "pending_F20") == 1 &&
+                      count(report, "pending_F20") == 0 &&
                       count(report, "pending_performance") == 2,
                   "A genuine structural overflow remains terminal regardless "
                   "of the matching and structural switches");

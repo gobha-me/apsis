@@ -2,6 +2,7 @@
 
 #include <apsis/shipyard/perf.hpp>
 
+#include <set>
 #include <tuple>
 
 namespace {
@@ -124,29 +125,44 @@ void saturated(const Json &report) {
   }), "Truncated diagnostics must retain the documented public ordering");
 }
 
-void blank_omissions(const Json &performance) {
-  for (const auto *key : {"acceleration", "range", "fuelToDryMassRatio"})
-    require(!performance.contains(key),
-            "Excluded blank metrics cannot acquire any stand-in value");
+// C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+// Former blank_omissions() required absent keys; each undefined blank metric
+// is now the exact string "n/a", with no other stand-in.
+void blank_unavailable(const Json &performance) {
+  for (const auto *key : {"acceleration", "range", "fuelToDryMassRatio",
+                          "accelerationRating", "underpowered"})
+    require(performance.at(key) == "n/a",
+            std::string("Undefined blank ship metric must be exactly n/a: ") +
+                key);
   for (const auto *key : {"fullBurnSeconds", "currentBurnSeconds",
                           "exhaustVelocity", "deltaV"})
-    require(!performance.at("sublight").contains(key),
-            "Engine-less sublight omissions must remain absent");
+    require(performance.at("sublight").at(key) == "n/a",
+            std::string("Engine-less sublight value must be exactly n/a: ") +
+                key);
   for (const auto *name : {"current", "empty", "half", "full"}) {
     const auto &scenario = performance.at("scenarios").at(name);
-    require(scenario.at("mass") == 0 && !scenario.contains("acceleration") &&
-                !scenario.contains("range"),
-            "Every zero-mass child scenario must omit undefined outputs");
+    require(scenario.at("mass") == 0 && scenario.at("acceleration") == "n/a" &&
+                scenario.at("range") == "n/a",
+            "Every zero-mass child scenario reports n/a for undefined outputs");
   }
 }
 
-void pending(const Json &report, const std::string &path,
-             std::size_t evaluations) {
-  const auto &item = finding(report, "pending_F20", path);
+// C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+// Former pending() located pending_F20; the identity, carried path and
+// evaluation cardinality are retained under stat_unavailable.
+void unavailable(const Json &report, const std::string &path,
+                 std::size_t evaluations) {
+  const auto &item = finding(report, "stat_unavailable", path);
   require(item.at("severity") == "warning" &&
               item.at("details").at("finding") == "F20" &&
               item.at("details").at("evaluations").size() == evaluations,
-          "A below-cap F20 report must retain every excluded evaluation");
+          "A below-cap stat_unavailable report must retain every evaluation");
+}
+
+std::size_t count_code(const Json &report, std::string_view code) {
+  return static_cast<std::size_t>(std::count_if(
+      report.at("issues").begin(), report.at("issues").end(),
+      [&](const Json &item) { return item.at("code") == code; }));
 }
 } // namespace
 
@@ -156,7 +172,7 @@ int main() {
   const auto warning_policy = warning_rules(active, schema_set);
   Suite suite;
 
-  suite.run("below-cap carried warnings preserve pending F20 and omissions", [&] {
+  suite.run("below-cap carried warnings preserve stat_unavailable and n/a", [&] {
     const auto bytes = importable(carrier(3, warning_policy), warning_policy,
                                   schema_set);
     const auto report = perf(bytes, warning_policy, schema_set);
@@ -177,13 +193,24 @@ int main() {
     const auto &children = data.at("performance").at("carriedCraft");
     require(children.size() == 3, "Every below-cap child must be calculated");
     for (std::size_t i = 0; i < children.size(); ++i) {
-      blank_omissions(children[i].at("performance"));
-      pending(report, "/performance/carriedCraft/" + std::to_string(i) +
-                          "/performance/sublight/exhaustVelocity", 1);
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+      blank_unavailable(children[i].at("performance"));
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+      unavailable(report, "/performance/carriedCraft/" + std::to_string(i) +
+                              "/performance/sublight/exhaustVelocity", 1);
+      unavailable(report, "/performance/carriedCraft/" + std::to_string(i) +
+                              "/performance/sublight/deltaV", 2);
     }
+    // 13 unavailable outputs per blank child (4 sublight, 8 scenario space
+    // statistics and the fuel ratio); the floored, engine-less parent has
+    // its own 4 sublight outputs.
+    require(count_code(report, "stat_unavailable") == 3 * 13 + 4 &&
+                count_code(report, "pending_F20") == 0,
+            "Exact stat_unavailable cardinality for three blank children: " +
+                std::to_string(count_code(report, "stat_unavailable")));
   });
 
-  suite.run("provisional F20 does not consume the carried warning budget", [&] {
+  suite.run("stat_unavailable does not consume the carried warning budget", [&] {
     constexpr std::size_t children = 6;
     auto source = carrier(children, warning_policy);
     source["buildType"] = "station";
@@ -194,9 +221,13 @@ int main() {
     require(report.at("data").at("performance").at("carriedCraft").size() ==
                 children,
             "Every child completes performance calculation within the budget");
-    pending(report,
-            "/performance/carriedCraft/5/performance/sublight/exhaustVelocity",
-            1);
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    unavailable(report,
+                "/performance/carriedCraft/5/performance/sublight/exhaustVelocity",
+                1);
+    require(count_code(report, "stat_unavailable") == children * 13 + 4,
+            "Every child's unavailable outputs fit below the cap: " +
+                std::to_string(count_code(report, "stat_unavailable")));
   });
 
   suite.run("warning-only carried traversal and public aggregation saturate",
@@ -211,9 +242,10 @@ int main() {
               "Warning amplification must retain 127 warnings plus its marker");
       // Truncation may drop any particular late metric. Retain proof that
       // performance traversal reached the children, without requiring its tail.
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
       require(std::any_of(report.at("issues").begin(), report.at("issues").end(),
                            [](const Json &item) {
-        return item.at("code") == "pending_F20" &&
+        return item.at("code") == "stat_unavailable" &&
                item.at("path").get<std::string>().starts_with(
                    "/performance/carriedCraft/") &&
                item.at("details").at("finding") == "F20" &&
@@ -223,7 +255,7 @@ int main() {
     }
   });
 
-  suite.run("127 independent F20 evaluations remain ordinary pending warnings",
+  suite.run("127 independent F20 evaluations remain ordinary unavailable warnings",
             [&] {
     const auto policy = warning_rules(active, schema_set, 127);
     const auto bytes = importable(blank_blueprint(policy), policy, schema_set);
@@ -232,10 +264,12 @@ int main() {
                 report.at("issues").size() < 128,
             "A legal 127-operand evaluation must not be truncated");
     warnings_only(report);
-    blank_omissions(report.at("data").at("performance"));
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    blank_unavailable(report.at("data").at("performance"));
     for (const auto *name : {"current", "empty", "half", "full"})
-      pending(report, "/performance/scenarios/" + std::string(name) +
-                          "/acceleration", 127);
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+      unavailable(report, "/performance/scenarios/" + std::string(name) +
+                              "/acceleration", 127);
   });
 
   suite.run("128 independent F20 evaluations retain a root truncation error",
@@ -251,16 +285,30 @@ int main() {
   });
 
   suite.run("two failed craft retain distinct performance paths", [&] {
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    // Former 1 / (mass - 0) is now merely unavailable at a blank child's zero
+    // mass. ln(mass - 1) is independently invalid for a positive child mass
+    // below one tonne, valid for the heavier parent, and still available for
+    // some admissible mass when a blank child's mass is zero.
     auto authored = warning_policy.data();
     authored["formulas"]["acceleration"] =
-        Json::array({"div", 1, Json::array({"sub", "mass", 0})});
+        Json::array({"ln", Json::array({"sub", "mass", 1})});
     const auto loaded = load_rules(canonical_json(authored), schema_set);
     require(loaded.ok(), "The acceleration expression must load as rules");
-    auto source = carrier(3, *loaded.value);
+    const auto &policy = *loaded.value;
+    const double floor_mass =
+        policy.data().at("floor").at("mass").get<double>();
+    require(floor_mass > 0 && 2 * floor_mass < 1,
+            "One and two floors give two distinct child masses below 1 t");
+    auto source = carrier(4, policy);
+    auto &modules = source["decks"][0]["modules"];
+    modules[0]["craft"]["decks"][0]["floors"] = {{"0,0", true}};
     // An empty berth between the children has no carried performance slot.
-    source["decks"][0]["modules"][1]["craft"] = nullptr;
-    const auto bytes = importable(source, *loaded.value, schema_set);
-    const auto report = perf(bytes, *loaded.value, schema_set);
+    modules[1]["craft"] = nullptr;
+    modules[2]["craft"]["decks"][0]["floors"] = {{"0,0", true}, {"1,0", true}};
+    // modules[3] keeps a blank child: zero mass makes it unavailable.
+    const auto bytes = importable(source, policy, schema_set);
+    const auto report = perf(bytes, policy, schema_set);
     require(report.at("pass") == false && report.at("data").is_null(),
             "Both child-only formula failures reject performance");
     const auto &issues = report.at("issues");
@@ -268,7 +316,16 @@ int main() {
                           [](const Json &item) {
                             return item.at("code") == "formula_error";
                           }) == 2,
-            "Each blank child must report one formula failure");
+            "Each light positive-mass child must report one formula failure");
+    std::set<double> operands;
+    for (const auto &item : issues)
+      if (item.at("code") == "formula_error") {
+        require(item.at("details").at("operator") == "ln" &&
+                    item.at("details").at("operand").get<double>() < 0,
+                "The child failure is the invalid logarithm");
+        operands.insert(item.at("details").at("operand").get<double>());
+      }
+    require(operands.size() == 2, "The two children have distinct operands");
     for (const auto index : {0, 1}) {
       const auto blueprint_path =
           "/blueprint/decks/0/modules/" + std::to_string(index * 2) + "/craft";
@@ -290,6 +347,33 @@ int main() {
               "A child failure must identify " + blueprint_path + " and " +
                   output_path);
     }
+    require(std::none_of(issues.begin(), issues.end(),
+                         [](const Json &item) {
+                           return item.at("code") == "formula_error" &&
+                                  item.at("details").value(
+                                      "childBlueprintPath", std::string()) ==
+                                      "/blueprint/decks/0/modules/3/craft";
+                         }),
+            "The blank child is not an F10 failure");
+
+    // Blank-child availability: alone under the same rules, the carrier
+    // passes and the zero-mass child reports n/a for ln(mass - 1).
+    auto blank_only = carrier(1, policy);
+    const auto available = perf(importable(blank_only, policy, schema_set),
+                                policy, schema_set);
+    require(available.at("pass") == true && !available.at("data").is_null(),
+            "A blank child under ln(mass - 1) does not reject performance");
+    const auto &child =
+        available.at("data").at("performance").at("carriedCraft")[0].at(
+            "performance");
+    require(child.at("acceleration") == "n/a" &&
+                available.at("data").at("performance").at("acceleration")
+                    .is_number(),
+            "The blank child is n/a; the parent stays numeric");
+    unavailable(available,
+                "/performance/carriedCraft/0/performance/scenarios/current/"
+                "acceleration",
+                1);
   });
 
   for (const bool carried : {false, true}) {

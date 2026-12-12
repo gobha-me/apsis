@@ -369,7 +369,10 @@ int main(int argc, char **argv) {
 
   suite.run("F20 station evaluations expose the exact zero denominator", [&] {
     const auto &report = reports.at("station");
-    const auto pending = findings(report, "pending_F20");
+    // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+    const auto pending = findings(report, "stat_unavailable");
+    require(findings(report, "pending_F20").empty(),
+            "The station report has no provisional pending_F20");
     for (const auto *output :
          {"fullBurnSeconds", "currentBurnSeconds", "exhaustVelocity"}) {
       const auto path = "/performance/sublight/" + std::string(output);
@@ -380,8 +383,11 @@ int main(int argc, char **argv) {
           std::find_if(pending.begin(), pending.end(), [&](const Json &item) {
             return item.at("path") == path;
           });
-      require(found != pending.end(),
-              "The omitted station metric must have an F20 report");
+      // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+      require(found != pending.end() && found->at("severity") == "warning",
+              "The n/a station metric must have a stat_unavailable report");
+      require(performance(report).at("sublight").at(output) == "n/a",
+              "The station metric is exactly n/a: " + path);
       require(found->at("details") ==
                   Json{{"finding", "F20"},
                        {"evaluations",
@@ -393,6 +399,23 @@ int main(int argc, char **argv) {
               "The public F20 evaluation retains formula, operator and "
               "denominator zero");
     }
+    // The dependent deltaV is the fourth metric-level diagnostic: positive
+    // station mass leaves only the exhaustVelocity dependency.
+    const auto delta =
+        std::find_if(pending.begin(), pending.end(), [](const Json &item) {
+          return item.at("path") == "/performance/sublight/deltaV";
+        });
+    require(delta != pending.end() &&
+                delta->at("details") ==
+                    Json{{"finding", "F20"},
+                         {"evaluations",
+                          Json::array({{{"formula", "deltaV"},
+                                        {"formulaPath", "/formulas/deltaV/1"},
+                                        {"dependency", "exhaustVelocity"}}})}},
+            "deltaV names its exhaustVelocity dependency exactly");
+    require(pending.size() == 4,
+            "The positive-mass station reports exactly four unavailable "
+            "metrics");
   });
 
   suite.run("accepted zero-burn engine rules fail F10 instead of claiming "
@@ -402,7 +425,9 @@ int main(int argc, char **argv) {
               const auto errors = findings(report, "formula_error");
               require(report.at("status") == "FAIL" &&
                           report.at("data").is_null() && errors.size() == 1 &&
-                          findings(report, "pending_F20").empty(),
+                          findings(report, "pending_F20").empty() &&
+                          // C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                          findings(report, "stat_unavailable").empty(),
                       "A fitted zero-burn engine rejects calculation without "
                       "any F20 exemption");
               require(errors[0].at("path") == "/formulas/burnSeconds" &&

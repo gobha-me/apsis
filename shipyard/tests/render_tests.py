@@ -442,9 +442,14 @@ class Artifacts(PublicRenderer):
                     "new-process bytes/metadata",
                 )
                 if name == "wayfarer-anchorage":
-                    self.assertIn(
-                        "pending_F20", [i["code"] for i in first["envelope"]["issues"]]
-                    )
+                    codes = [i["code"] for i in first["envelope"]["issues"]]
+                    # C6: changed because #78 (Luna decision 2026-11-23) reports undefined stats as "n/a" with stat_unavailable
+                    # Rendering validates structure only; the obsolete
+                    # import-time F20 warning is gone and performance-only
+                    # stat_unavailable never appears in a render envelope.
+                    self.assertNotIn("pending_F20", codes)
+                    self.assertNotIn("stat_unavailable", codes)
+                    self.assertIn("pending_performance", codes)
                     self.assertNotIn("performance", first["envelope"]["data"])
 
     def test_sanitization_duplicates_and_deck_order(self):
