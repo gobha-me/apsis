@@ -619,7 +619,32 @@ int main(int argc, char **argv) {
         require(deck.at("floors").empty() && deck.at("modules").empty(),
                 "Every minimum deck starts with empty floors and modules");
       }
+      const auto &decks = blueprint.at("decks");
+      require(decks.at(0).at("name") == "Main deck 1" &&
+                  decks.at(1).at("name") == "Main deck 2",
+              "Generated blank deck names follow the one-based deck level");
     }
+    auto two_deck_data = active.data();
+    two_deck_data["limits"]["minDecks"] = 2;
+    const auto two_deck_rules =
+        load_rules(canonical_json(two_deck_data), schema);
+    require(two_deck_rules.ok(), "Public rules must accept two minimum decks");
+    for (const auto type : {BlankType::ship, BlankType::station}) {
+      const auto blueprint = blank_blueprint(*two_deck_rules.value, type);
+      Json names = Json::array();
+      for (const auto &deck : blueprint.at("decks"))
+        names.push_back(deck.at("name"));
+      Json expected = Json::array();
+      expected.push_back("Main deck 1");
+      expected.push_back("Main deck 2");
+      require(names == expected,
+              "A default two-deck blank names exactly Main deck 1 and 2");
+    }
+    require(blank_blueprint(active).at("decks") ==
+                Json::array({{{"name", "Main deck 1"},
+                              {"floors", Json::object()},
+                              {"modules", Json::array()}}}),
+            "The default one-deck blank is named Main deck 1");
   });
 
   suite.run("blank creation caps deck count and UTF-8 name bytes", [&] {
@@ -643,13 +668,21 @@ int main(int argc, char **argv) {
       return false;
     };
 
+    // C6: 8 MiB / 4096 decks = 2048 bytes per name; " 4096" takes 5, so the
+    // longest accepted prefix is 2043 bytes (1021 two-byte U+00E9 plus 'a').
     std::string name;
-    for (int i = 0; i < 1024; ++i)
+    for (int i = 0; i < 1021; ++i)
       name += "\xC3\xA9"; // U+00E9 occupies two UTF-8 bytes.
+    name += 'a';
+    require(name.size() == 2043, "The boundary prefix is 2043 UTF-8 bytes");
     const auto ship = blank_blueprint(with_decks(4096, name));
     const auto &decks = ship.at("decks");
-    require(decks.size() == 4096 && decks.back().at("name") == name,
+    require(decks.size() == 4096 && decks.back().at("name") == name + " 4096", // C6: changed because #137 appends ' <level>' to generated deck names
             "4096 decks with 8 MiB of name bytes are permitted");
+    require(decks.front().at("name") == name + " 1",
+            "The first generated deck is level one");
+    require(!throws_length_error(with_decks(4096, name), BlankType::station),
+            "The byte boundary is accepted for stations too");
 
     const bool count_rejected =
         throws_length_error(with_decks(4097, "Deck"), BlankType::ship);
@@ -658,6 +691,10 @@ int main(int argc, char **argv) {
         throws_length_error(with_decks(4096, name), BlankType::station);
     require(count_rejected && bytes_rejected,
             "Exceeding either operational bound throws std::length_error");
+    require(throws_length_error(with_decks(4096, name), BlankType::ship),
+            "One byte over the suffixed boundary is rejected for ships too");
+    require(throws_length_error(with_decks(4097, "D"), BlankType::station),
+            "The 4096-deck count bound applies to stations too");
   });
 
   suite.run("no-cargo advice adds ordinary and concealed capacity", [&] {
