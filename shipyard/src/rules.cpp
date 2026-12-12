@@ -183,7 +183,7 @@ void check_semantics(const Json& r, std::vector<Issue>& issues) {
                             : r["technicalLimits"]["maxBlueprintNameCharacters"].get<double>();
         const auto& name = r["defaults"][key].get_ref<const std::string&>();
         const auto length = key == std::string_view("deckName")
-            ? detail::character_count(name) : detail::grapheme_count(name);
+            ? detail::character_count(name) : detail::grapheme_count(detail::normalize_design_name(name));
         if (length > max)
             fail("/defaults/" + std::string(key), "Default name exceeds its rules limit.");
         const auto& text = r["defaults"][key].get_ref<const std::string&>();
