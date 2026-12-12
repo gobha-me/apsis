@@ -73,7 +73,6 @@ int main() {
                      80),              // Non-BMP scalar, four UTF-8 bytes.
             repeated("e\xCC\x81", 80), // One grapheme per combining sequence.
             repeated("\xC3\xA9", 80),
-            " " + std::string(78, 'a') + " ",
         };
         for (const auto &name : at_limit) {
           auto blueprint = blank();
@@ -82,6 +81,19 @@ int main() {
           blueprint["name"] = name + "x";
           rejected(blueprint, active, schema, "field_limit", "/name");
         }
+        // #81 replaces the old exact-preservation and rejection assertions
+        // for this padded fixture. The normalized spelling now governs the cap.
+        auto blueprint = blank();
+        blueprint["name"] = " " + std::string(78, 'a') + " ";
+        auto imported = import_definition(blueprint.dump(), active, schema);
+        require(imported.ok() && imported.value->definition.at("blueprint").at("name") ==
+                    std::string(78, 'a'),
+                "outer spaces are removed from the old 80-character fixture");
+        blueprint["name"] = " " + std::string(78, 'a') + " x";
+        imported = import_definition(blueprint.dump(), active, schema);
+        require(imported.ok() && imported.value->definition.at("blueprint").at("name") ==
+                    std::string(78, 'a') + " x",
+                "trimmed old 81-character fixture is now an exact fit");
       });
 
   suite.run(
