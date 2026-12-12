@@ -28,8 +28,9 @@ active rules version, and lowercase SHA-256 of the exact rules bytes, including
 whitespace. Failed rules loading produces no snapshot or rules identity.
 Imported caches and embedded rules are discarded and replaced by active data.
 
-Rules are the sole balance authority. Names and budgets are never trimmed or
-clamped. `technicalLimits.maxBlueprintNameCharacters` is 80;
+Rules are the sole balance authority. Budgets are never clamped. Design names
+are trimmed before applying the name cap; an empty result becomes
+`Unnamed design` (including carried craft and blank-factory design defaults). `technicalLimits.maxBlueprintNameCharacters` is 80;
 `technicalLimits.maxBudgetInputCr` is 100000000, solely an input sanity limit.
 Blueprint and ship/station default names count extended grapheme clusters using
 vendored utf8proc, without Unicode normalization; generic schema, deck and note

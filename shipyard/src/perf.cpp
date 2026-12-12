@@ -35,7 +35,8 @@ Json blank_blueprint(const RulesSnapshot& rules, BlankType type) {
                          {"floors", Json::object()}, {"modules", Json::array()}});
     }
     return {{"schema", active.at("schemaIds").at("blueprint")},
-        {"name", defaults.at(type == BlankType::station ? "stationName" : "shipName")},
+        {"name", detail::normalize_design_name(defaults.at(
+            type == BlankType::station ? "stationName" : "shipName").get_ref<const std::string&>())},
         {"buildType", type == BlankType::station ? "station" : "ship"},
         {"budget", defaults.at("budget")}, {"loads", defaults.at("loads")},
         {"decks", std::move(decks)}, {"nextId", 1}, {"migrationNotes", Json::array()}};
