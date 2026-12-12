@@ -178,16 +178,16 @@ void check_semantics(const Json& r, std::vector<Issue>& issues) {
         if (value.get<double>() > 1) fail("/defaults/loads/" + key, "Load fractions must be within zero and one.");
     for (const auto& [key, value] : r["performance"]["scenarioFractions"].items())
         if (value.get<double>() > 1) fail("/performance/scenarioFractions/" + key, "Scenario fractions must be within zero and one.");
+    const auto max_decks = std::min(r["limits"]["maxDecks"].get<double>(), safeInteger);
     for (const auto key : {"shipName", "stationName", "deckName"}) {
         const auto max = key == std::string_view("deckName") ? r["limits"]["maxDeckName"].get<double>()
                             : r["technicalLimits"]["maxBlueprintNameCharacters"].get<double>();
         const auto& name = r["defaults"][key].get_ref<const std::string&>();
         const auto length = key == std::string_view("deckName")
-            ? detail::character_count(name) : detail::grapheme_count(detail::normalize_design_name(name));
-        if (length > max)
-            fail("/defaults/" + std::string(key), "Default name exceeds its rules limit.");
-        const auto& text = r["defaults"][key].get_ref<const std::string&>();
-        if (std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; }))
+            ? detail::character_count(name) + 1 + std::to_string(static_cast<unsigned long long>(max_decks)).size()
+            : detail::grapheme_count(detail::normalize_design_name(name));
+        if (length > max) fail("/defaults/" + std::string(key), "Default name exceeds its rules limit.");
+        if (std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }))
             fail("/defaults/" + std::string(key), "Default names cannot contain control characters.");
     }
     std::set<std::pair<double, double>> directions;
