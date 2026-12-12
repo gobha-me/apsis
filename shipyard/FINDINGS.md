@@ -337,9 +337,13 @@ airlock exists. Hangar rotation and envelope handling remain under F19.
 
 The name-length decision from **Luna, under owner delegation 2026-11-23**,
 resolves this portion of F22: blueprint names and ship/station default names
-count extended grapheme clusters under the active name cap. Input UTF-8 bytes
-are preserved without normalization. Deck names and migration-note limits
-remain separate decisions.
+count extended grapheme clusters under the active name cap. The separate
+design-name trim/fallback decision from **Luna, under owner delegation 2026-11-23** (#81) resolves blank and spaces-only names: trim surrounding
+ECMAScript whitespace (excluding rejected C0/DEL controls), use
+`Unnamed design` when the result is empty, and check the resulting name
+against the active cap. This applies to v3/v4 names including carried craft,
+and ship/station blank defaults. Remaining UTF-8 bytes are preserved without
+Unicode normalization; deck names and migration notes are not trimmed.
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -355,14 +359,10 @@ Stable serialization, exact input comparisons, absolute epsilon, and computed
 rounding are specified in CONTRACT.md for the independent tests session. No
 Unicode normalization occurs.
 
-The remaining prototype differences are **Open for Luna, not guessed**, with
-no value picked. Current behaviour for those differences is an **interim
+The remaining prototype difference is **Open for Luna, not guessed**, with
+no value picked. Current behaviour for this difference is an **interim
 interpretation**, not a settled technical encoding contract:
 
-- Label trimming and fallback: the current loader preserves empty and
-  whitespace-only labels without trimming or a fallback; the prototype's
-  `label()` returns `v.trim()||fallback` (`index.html:3702`). The choice remains
-  open.
 - Migration-note overflow: the current loader preserves existing notes and
   leaves extra changes in the report with a warning; the prototype keeps the
   newest notes with `.slice(-maxMigrationNotes)` (`index.html:3766`). The choice
