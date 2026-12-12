@@ -1,0 +1,8 @@
+config_version=5
+
+[application]
+config/name="Apsis Godot Spike"
+run/main_scene="res://pilot_year.tscn"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
