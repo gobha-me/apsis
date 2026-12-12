@@ -463,8 +463,8 @@ This is not a general-purpose schema library.
 
 Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
-labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return an actionable unsupported-version
-error. Reports identify source/target
+labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return
+an actionable unsupported-version error. Reports identify source/target
 versions, rule-identity changes, and deterministic changes; notes are deduplicated
 on reimport. Migration-note overflow handling (F22) is
 **Open for Luna, not guessed**, with no value picked. As an
@@ -494,7 +494,7 @@ representations remain distinct (1 versus 1.0), floating negative zero becomes
 RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
-canonical form. Later independent tests should lock down the settled contracts.
+canonical form. Later independent tests should lock down the settled contracts;
 the three F22 prototype differences remain open and answer none of F11–F17 or
 F19–F21.
 ~~~
@@ -626,8 +626,8 @@ This is not a general-purpose schema library.
 
 Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
-labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return an actionable unsupported-version
-error. Reports identify source/target
+labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return
+an actionable unsupported-version error. Reports identify source/target
 versions, rule-identity changes, and deterministic changes; notes are deduplicated
 on reimport. Migration-note overflow handling (F22) is
 **Open for Luna, not guessed**, with no value picked. As an
@@ -751,7 +751,7 @@ representations remain distinct (1 versus 1.0), floating negative zero becomes
 RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
-canonical form. Later independent tests should lock down the settled contracts.
+canonical form. Later independent tests should lock down the settled contracts;
 the three F22 prototype differences remain open and answer none of F11–F17 or
 F19–F21.
 
@@ -813,8 +813,8 @@ This is not a general-purpose schema library.
 
 Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
-labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return an actionable unsupported-version
-error. Reports identify source/target
+labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return
+an actionable unsupported-version error. Reports identify source/target
 versions, rule-identity changes, and deterministic changes; notes are deduplicated
 on reimport. Existing full note lists are preserved; extra changes remain in
 the report with a warning. Export is always v4. Import alone does not approve
@@ -1020,7 +1020,7 @@ representations remain distinct (1 versus 1.0), floating negative zero becomes
 RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
-canonical form. Later independent tests should lock down the settled contracts.
+canonical form. Later independent tests should lock down the settled contracts;
 the three F22 prototype differences remain open and answer none of F11–F17 or
 F19–F21.
 ```
@@ -1109,8 +1109,8 @@ This is not a general-purpose schema library.
 
 Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
-labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return an actionable unsupported-version
-error. Reports identify source/target
+labels/budget/loads, and recursively migrates carried blueprints. v1/v2 return
+an actionable unsupported-version error. Reports identify source/target
 versions, rule-identity changes, and deterministic changes; notes are deduplicated
 on reimport. Migration-note overflow handling (F22) is
 **Open for Luna, not guessed**, with no value picked. As an
@@ -1140,7 +1140,7 @@ representations remain distinct (1 versus 1.0), floating negative zero becomes
 RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
-canonical form. Later independent tests should lock down the settled contracts.
+canonical form. Later independent tests should lock down the settled contracts;
 the three F22 prototype differences remain open and answer none of F11–F17 or
 F19–F21.
 ~~~

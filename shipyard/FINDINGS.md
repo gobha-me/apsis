@@ -1005,7 +1005,7 @@ deck mapping, distance measure, or reference point. An inclusive 1-cell limit
 is an interpretation pending this answer, not a settled rule. Keep F03's other
 requirements and F18's port checks; do not guess the missing convention.
 
-## F22 — Loader boundary and migration policy (#49)
+## F22 — Loader boundary and open prototype differences (#49)
 
 The #49 loader boundary does not answer any open finding. The loader
 validates input shape and active-rule scalar/reference limits,
@@ -1034,7 +1034,8 @@ a settled technical encoding contract:
   newest notes with `.slice(-maxMigrationNotes)` (`index.html:3766`). The choice
   remains open.
 
-F11–F17 and F19–F21 remain outside this scope.
+None of F11–F17 or F19–F21 is answered by this scope boundary or these interim
+interpretations.
 
 ## F23 — Validator implementation boundary and canonical comparison (#50)
 
