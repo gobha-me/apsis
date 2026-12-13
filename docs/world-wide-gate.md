@@ -32,11 +32,8 @@ does not claim a gate PASS. For an actual tiny smoke run, omit `--dry-run` and
 keep `--seeds 2`. Non-1,000 samples are explicitly labeled `smoke_or_custom` in
 the result and do not stand in for the requested 1,000-seed campaign.
 
-On a desktop, run native builds and executions through the host's existing
-heavy-work wrapper while holding its exclusive lock in nonblocking mode. Skip
-the step and record the skip if the lock is busy. Keep one heavy job per
-desktop, and keep scratch in the session's owned `TMPDIR` within its documented
-storage budget. The underlying commands, with an unused build path, are:
+For a local build and two-seed smoke run, use a fresh build directory. Follow
+your environment's CPU and storage limits.
 
 ```sh
 cmake -S sim -B "$TMPDIR/world-wide-build" -DCMAKE_CXX_COMPILER=g++-13

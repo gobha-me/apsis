@@ -54,11 +54,8 @@ directory for every plan or campaign. An existing output directory is rejected.
 Mass, space, and horizon inputs are bounded to positive signed 32-bit integers
 to avoid overflow in the native runner's integer parsing and arithmetic.
 
-Native builds and campaigns must use the host's existing exclusive heavy-work
-lock and wrapper. On a desktop, acquire the lock without waiting; skip the step
-and record the skip if it is busy. Keep one heavy job per desktop, and keep
-build and run artifacts in the session's owned `TMPDIR` within its documented
-storage budget. The underlying build commands are:
+Keep build and run artifacts in a scratch directory within your environment's
+storage budget. Build `pilot_exp` from the same checkout.
 
 ```sh
 cmake -S sim -B "$TMPDIR/apsis-native"
@@ -67,13 +64,12 @@ cmake --build "$TMPDIR/apsis-native" --target pilot_exp --parallel 2
 
 The imported `pilot_exp` launches workers from `hardware_concurrency()` and has
 no worker-count option. A short horizon does not cap those workers or remove
-world generation. Launch a desktop campaign only if the host's worker and
-resource policy permits this executable. Planning and report regeneration do
-not need a native build.
+world generation. Run campaigns in an environment that can accommodate this
+concurrency. Planning and report regeneration do not need a native build.
 
-On a host authorized for the native campaign, submit the same `run` command to
-its heavy-work controls, omit `--dry-run`, and choose another new output
-directory. The driver runs baseline, mass, drive, and space cases sequentially.
+For a native campaign, use the same `run` command without `--dry-run` and choose
+another new output directory. The driver runs baseline, mass, drive, and space
+cases sequentially.
 Each invokes the curated `pilot_exp YEARS` mode; it does not use the optional
 wide-sample argument. Every alternative therefore uses the same seven curated
 seeds, three starts per seed, horizon, and three layer-3 styles (`hauler`,

@@ -16,9 +16,8 @@ python tools/sim_gate.py --driver "$TMPDIR/apsis-tools/sim_invariant_driver" \
   --output-dir "$TMPDIR/apsis-matrix" --seeds 333860,697804 --days 360
 ```
 
-Use the host's existing `heavy-run` wrapper for native builds and campaigns where
-required. The adapter runs one simulation at a time with the default one-thread
-world; it does not invoke the hardware-concurrency experiment executables.
+Follow your environment's resource limits for native builds and campaigns.
+The adapter runs one simulation at a time with the default one-thread world.
 
 The default matrix runs six scenarios per seed: world without a pilot, hauler,
 crisis, pathfinder, repayment and bankruptcy. `--seeds` accepts 1–256 distinct
@@ -149,7 +148,7 @@ ctest --test-dir "$TMPDIR/apsis-shipyard" --output-on-failure --parallel 2
 
 For measured mutation checks use the instrumented Clang20/Mull0.37.0 build
 instructions in the Shipyard test README, with the shipped `shipyard/mull.yml`.
-Run `python shipyard/mutation.py /path/to/instrumented-build` through the host's
-mutation wrapper (`agent-mutate` where available). Do not use `--record-baseline`
-to accommodate a failure. Disable core dumps for deliberate mutation failures
-(`ulimit -c 0`) and retain actual before/after mutant identities with the report.
+Run `python shipyard/mutation.py /path/to/instrumented-build`. Do not use
+`--record-baseline` to accommodate a failure. Disable core dumps for deliberate
+mutation failures (`ulimit -c 0`) and retain actual before/after mutant identities
+with the report.
