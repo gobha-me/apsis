@@ -24,7 +24,8 @@ supplies stateful UAX #29 segmentation. Generic JSON Schema `minLength` /
 `maxLength`, deck names, and migration notes still count Unicode scalar values.
 The design-name trim/fallback decision from
 **Luna, under owner delegation 2026-11-23** (#81) applies before the grapheme
-cap, to both v3/v4 blueprint names (including carried craft) and ship/station blank-factory defaults.
+cap, to both v3/v4 blueprint names (including carried craft) and ship/station
+blank-factory defaults.
 Trim the surrounding ECMAScript whitespace scalars (space, NBSP, U+1680,
 U+2000–U+200A, U+2028/U+2029, U+202F, U+205F, U+3000, U+FEFF);
 C0 and DEL remain errors, not trimmable characters. Use the exact string
@@ -33,7 +34,7 @@ fit the active grapheme cap, including when the fallback itself is too long.
 All interior bytes and bytes outside trim margins are retained, and deck
 names and migration notes are not trimmed. Name changes are reported at
 their input paths. Same-rules canonical exports reimport without further
-changes. Migration-note overflow remains separate (#82).
+changes. Migration-note overflow is specified below (#82).
 Integers accept mathematical integral JSON numbers, including
 1.0, within active bounds and the interoperable exact range.
 
@@ -93,15 +94,37 @@ This is not a general-purpose schema library.
 Migration accepts v3 blueprints/wrappers, validates source shape, fills only
 missing optional metadata from active defaults, preserves geometry/IDs/order/
 deck labels/budget/loads, normalizes design names as above, and recursively
-migrates carried blueprints. v1/v2 return
-an actionable unsupported-version error. Reports identify source/target
-versions, rule-identity changes, and deterministic changes; notes are deduplicated
-on reimport. Migration-note overflow handling (F22) is
-**Open for Luna, not guessed**, with no value picked. As an
-**interim interpretation**, the current loader preserves existing full note
-lists and leaves extra changes in the report with a warning; the prototype
-keeps the newest notes instead. This difference is not a settled technical
-encoding contract. Export is always v4.
+migrates carried blueprints. v1/v2 return an actionable unsupported-version
+error. Reports identify source/target
+versions, rule-identity changes, and deterministic changes. The generated v3
+conversion note includes `Normalized design names.` Export is always v4.
+
+**Luna, under owner delegation 2026-11-23** resolved F22 migration-note overflow
+(#82). After adding any generated notes, import applies the active
+`maxMigrationNotes` count to each blueprint independently, including carried
+craft. On overflow it keeps the newest `maxMigrationNotes - 1` ordinary notes
+in their original order and reserves the first slot for a dropped-history
+notice. A cap of one keeps only the notice. Ordinary input notes are checked
+for type, controls, and the active `maxNoteLength` (Unicode scalars) before any
+cull. Retained ordinary notes preserve their text and duplicates. Generated
+conversion and rule-identity notes are appended unless an identical ordinary
+note would survive the final retention.
+
+The optional v4 blueprint field `migrationNotesDropped` accepts only `true`
+and requires the first note to be `Older migration notes were dropped.` or `…`.
+The field identifies that entry as the generated notice. The same text in
+other entries or in a list without the field is ordinary note text. Import
+uses the full notice when it fits the active text cap and the ellipsis
+otherwise. Same-rules reimport preserves the retained list without another
+cull or extra notice.
+
+A changed history list produces a `migration_note_limit` warning with the
+active `limit` and the `dropped` and `retained` counts of ordinary notes.
+When a generated ordinary note exceeds the active text cap, import warns and
+the migration report still records the associated change. These one-time
+migration warnings remain in the import result rather than its exported
+validation cache, so canonical export/reimport with identical rules is stable.
+
 Import alone does not approve missing systems, overlaps, hull access, or
 carried-fit legality; call `validate` for these checks. Migration never repairs
 Rustbucket or other structural faults.
@@ -321,10 +344,10 @@ representations remain distinct (1 versus 1.0), floating negative zero becomes
 RFC 8785. No rounding or Unicode normalization occurs during serialization.
 With the same rules bytes, export/reimport preserves the canonical definition
 and adds no migration notes. Rule-file SHA-256 uses original bytes, never this
-canonical form. Later independent tests should lock down the settled contracts;
-F22 name-length counting and design-name trimming/fallback are resolved as
-specified above; the remaining prototype difference (migration-note overflow)
-remains open and answer none of F11–F17 or F19–F21.
+canonical form. Later independent tests should lock down the settled contracts.
+F22 name-length counting, design-name trimming and fallback, and migration-note
+overflow are resolved as specified above. The independent structural and
+performance findings retain their existing scope.
 
 
 ## Headless rendering (#53)
