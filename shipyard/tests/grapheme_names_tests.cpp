@@ -404,8 +404,15 @@ int main() {
       blueprint["migrationNotes"].push_back("  Kept note  ");
       const auto imported = import_definition(blueprint.dump(), active, schema);
       require(imported.ok(), "design name must import: " + Json(imported.issues).dump());
-      require(!imported.value->migration.changes.empty(),
-              "changed design name is reported at its input path");
+      require(imported.value->migration.changes ==
+                  std::vector<std::string>{"/name: normalized design name"},
+              "bare design must report the exact root name change");
+      auto wrapper = imported.value->definition;
+      wrapper["blueprint"]["name"] = input;
+      const auto wrapped = import_definition(wrapper.dump(), active, schema);
+      require(wrapped.ok() && wrapped.value->migration.changes ==
+                  std::vector<std::string>{"/blueprint/name: normalized design name"},
+              "wrapped design must report the exact root name change");
       blueprint["name"] = expected;
       require(imported.value->definition.at("blueprint") == blueprint,
               "trim/fallback must change only the design name");
@@ -455,6 +462,17 @@ int main() {
     carrier["nextId"] = 2;
     const auto imported = import_definition(carrier.dump(), active, schema);
     require(imported.ok(), "carrier and craft names must import");
+    require(imported.value->migration.changes == std::vector<std::string>{
+                "/name: normalized design name",
+                "/decks/0/modules/0/craft/name: normalized design name"},
+            "bare carrier must report both exact name changes");
+    auto wrapper = imported.value->definition;
+    wrapper["blueprint"] = carrier;
+    const auto wrapped = import_definition(wrapper.dump(), active, schema);
+    require(wrapped.ok() && wrapped.value->migration.changes == std::vector<std::string>{
+                "/blueprint/name: normalized design name",
+                "/blueprint/decks/0/modules/0/craft/name: normalized design name"},
+            "wrapped carrier must report both exact name changes");
     carrier["name"] = "Carrier";
     carrier["decks"][0]["modules"][0]["craft"]["name"] = "Unnamed design";
     require(imported.value->definition.at("blueprint") == carrier,
@@ -480,6 +498,13 @@ int main() {
     require(imported.ok() && imported.value->migration.sourceVersion == 3 &&
                 imported.value->migration.targetVersion == 4,
             "v3 input with blank name must migrate");
+    const auto &changes = imported.value->migration.changes;
+    require(std::find(changes.begin(), changes.end(),
+                      "/blueprint/name: normalized design name") != changes.end(),
+            "v3 carrier must report the exact root name change");
+    require(std::find(changes.begin(), changes.end(),
+                      "/blueprint/decks/1/modules/10/craft/name: normalized design name") != changes.end(),
+            "v3 carrier must report the exact carried-craft name change");
     const auto &blueprint = imported.value->definition.at("blueprint");
     require(blueprint.at("name") == "Unnamed design", "migrated carrier must use fallback");
     const auto &notes = blueprint.at("migrationNotes");
