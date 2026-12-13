@@ -627,7 +627,10 @@ int main(int argc, char **argv) {
       auto data = active.data();
       data["limits"]["minDecks"] = count;
       data["limits"]["maxDecks"] = count;
-      data["limits"]["maxDeckName"] = 1025;
+      // C6: changed because #152 counts the generated ' <level>' suffix
+      // against maxDeckName; 1028 keeps the one-byte-over prefix loadable so
+      // the byte-limit endpoints are still exercised
+      data["limits"]["maxDeckName"] = 1028;
       data["defaults"]["deckName"] = name;
       const auto loaded = load_rules(canonical_json(data), schema);
       require(loaded.ok(), "These deck defaults must satisfy the game rules");
@@ -670,6 +673,44 @@ int main(int argc, char **argv) {
             "One byte over the suffixed boundary is rejected for ships too");
     require(throws_length_error(with_decks(4097, "D"), BlankType::station),
             "The 4096-deck count bound applies to stations too");
+  });
+
+  // C6 (#152): rules load counts deckName + " " + digits(maxDecks) in Unicode
+  // scalars against maxDeckName, so every generated blank imports.
+  suite.run("generated deck-name suffix is bounded at rules load", [&] {
+    const auto load_with = [&](int min_decks, std::string_view name) {
+      auto data = active.data();
+      data["limits"]["minDecks"] = min_decks;
+      data["limits"]["maxDecks"] = 10;
+      data["limits"]["maxDeckName"] = 5;
+      data["defaults"]["deckName"] = name;
+      return load_rules(canonical_json(data), schema);
+    };
+
+    // "e" + U+0301 is two scalars; " 10" adds three for exactly five.
+    const std::string prefix = "e\xCC\x81";
+    const auto exact = load_with(10, prefix);
+    require(exact.ok(), "A five-scalar generated deck name must load");
+    for (const auto type : {BlankType::ship, BlankType::station}) {
+      const auto blueprint = blank_blueprint(*exact.value, type);
+      const auto &decks = blueprint.at("decks");
+      require(decks.size() == 10 && decks.back().at("name") == prefix + " 10",
+              "The last generated deck is named prefix + ' 10'");
+      const auto imported =
+          import_definition(canonical_json(blueprint), *exact.value, schema);
+      require(imported.ok(),
+              "A generated blank at the exact name boundary must import");
+    }
+
+    const std::string over = prefix + "x";
+    for (const int min_decks : {10, 1}) {
+      const auto rejected = load_with(min_decks, over);
+      require(!rejected.ok() &&
+                  issue(rejected.issues, "invalid_rules", "/defaults/deckName"),
+              "One scalar over the suffixed limit is rejected at "
+              "/defaults/deckName for minDecks " +
+                  std::to_string(min_decks));
+    }
   });
 
   suite.run("no-cargo advice adds ordinary and concealed capacity", [&] {
