@@ -1,5 +1,6 @@
 #include <limits>
 #include <optional>
+#include <utility>
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -22,23 +23,36 @@ public:
         return true;
     }
 
-    void advance_day() {
-        if (state_) {
-            world::tick(*state_);
+    godot::String advance_day() {
+        if (!state_) {
+            return "no_state";
         }
+        const bool flight_queued = !state_->inbox.pending.empty();
+        const auto trips_before = state_->pl.n.trips;
+        world::tick(*state_);
+        if (!flight_queued) {
+            return "idle";
+        }
+        // The core increments this on departure, even if the trip ends during the same tick.
+        return state_->pl.n.trips > trips_before ? "accepted" : "rejected";
     }
 
-    bool queue_flight(int64_t destination, bool push) {
-        if (!can_plan_to(destination)) {
-            return false;
+    godot::String queue_flight(int64_t destination, bool push) {
+        if (const char* error = flight_input_error(destination)) {
+            return error;
+        }
+        if (!state_->inbox.pending.empty()) {
+            return "already_queued";
         }
         world::submit(*state_, Action{world::A_FLY, {destination, -1, 0, push}});
-        return true;
+        return "queued";
     }
 
     godot::Dictionary plan_to(int64_t destination, bool push) const {
-        if (!can_plan_to(destination)) {
-            return {};
+        godot::Dictionary result;
+        if (const char* error = flight_input_error(destination)) {
+            result["status"] = error;
+            return result;
         }
         const auto& pilot = state_->pl;
         const auto range = world::rEffPm(*state_, pilot.ship);
@@ -46,9 +60,10 @@ public:
         const auto plan =
             world::planOf(*state_, routes, pilot.at, static_cast<int>(destination), range, pilot.dh);
         if (!plan.ok) {
-            return {};
+            result["status"] = "no_route";
+            return result;
         }
-        godot::Dictionary result;
+        result["status"] = "ok";
         result["legs"] = static_cast<int64_t>(plan.legs.size());
         result["days"] = plan.days;
         result["risk_per_mille"] = plan.riskPm;
@@ -80,9 +95,10 @@ public:
     }
 
     godot::String run_pilot_year() {
-        if (state_) {
-            spike::run_pilot_year(*state_);
+        if (!state_ || !state_->inbox.pending.empty()) {
+            return {};
         }
+        spike::run_pilot_year(*state_);
         return state_digest();
     }
 
@@ -101,9 +117,21 @@ protected:
     }
 
 private:
-    bool can_plan_to(int64_t destination) const {
-        return state_ && world::ready(*state_) && destination >= 0 &&
-               destination < static_cast<int64_t>(state_->S.size()) && destination != state_->pl.at;
+    const char* flight_input_error(int64_t destination) const {
+        if (!state_) {
+            return "no_state";
+        }
+        if (!std::in_range<int>(destination) || destination < 0 ||
+            static_cast<size_t>(destination) >= state_->S.size()) {
+            return "invalid_destination";
+        }
+        if (destination == state_->pl.at) {
+            return "same_station";
+        }
+        if (!world::ready(*state_)) {
+            return "not_ready";
+        }
+        return nullptr;
     }
 
     std::optional<world::World> state_;

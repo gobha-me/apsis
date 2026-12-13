@@ -33,11 +33,15 @@ run_godot() {
     fi
 }
 
-native=$("$build/apsis_native")
-printf '%s\n' "$native"
+check_parity() {
+    local log=$1
+    sed -n -e 's/^godot digest /native digest /p' -e '/^parity /p' "$log" > "$log.parity"
+    diff -u "$build/native.log" "$log.parity"
+}
+
+"$build/apsis_native" | tee "$build/native.log"
 run_godot "$build/headless.log" "$godot_bin" --headless --path "$project"
-expected="${native/native digest /godot digest }"
-grep -Fxq "$expected" "$build/headless.log"
+check_parity "$build/headless.log"
 
 if [[ ${1:-} == --export ]]; then
     # Godot installs its official templates through Manage Export Templates.
@@ -48,7 +52,7 @@ if [[ ${1:-} == --export ]]; then
     run_godot "$build/export.log" "$godot_bin" --headless --path "$project" \
         --export-release Linux "$export_dir/apsis.x86_64"
     run_godot "$build/export-headless.log" "$export_dir/apsis.x86_64" --headless
-    grep -Fxq "$expected" "$build/export-headless.log"
+    check_parity "$build/export-headless.log"
     wc -c "$export_dir/apsis.x86_64" "$export_dir/apsis.pck" \
         "$export_dir/libapsis_spike.so"
 fi
