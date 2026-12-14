@@ -52,8 +52,8 @@ hook. This adapter does not change that sim behavior.
 
 ## Decisions and failure handling
 
-For a nonzero off-arm war rate, the adapter preserves the existing
-`sim/gates_l2.sh` war decision:
+For a nonzero off-arm war rate, the adapter uses the same war decision as
+`sim/gates_l2.sh`.
 
 ```text
 PASS if 0.75 <= (on war rate / off war rate) <= 1.25
@@ -61,12 +61,11 @@ PASS if 0.75 <= (on war rate / off war rate) <= 1.25
 ```
 
 Both arm counts, seed denominators, rates and intervals are printed and saved.
-Wilson uses the existing `z = 1.96`. If off has zero wars, the adapter skips
-the ratio check and records the ratio as `null`. The interval-overlap
-alternative still applies and can produce PASS. This differs from the legacy
-script's unguarded division by the off-arm rate, so the decision is not
-preserved exactly in this case. Wilson intervals concern seed-level war
-events, not the paired difference or correlated dip observations.
+The Wilson calculation uses the existing `z = 1.96`. If the off arm has zero
+wars, the adapter skips the ratio check and records the ratio as `null`. The
+gate passes if the Wilson intervals overlap and fails if they are disjoint.
+The legacy script divides by the off-arm rate without checking for zero.
+The intervals estimate each arm's seed-level war rate.
 
 Exit codes are 0 for PASS, 1 for a failed war decision, and 2 for execution,
 timeout, report, provenance or output errors (including CLI errors). A
@@ -129,12 +128,10 @@ The adapter checks that each aggregate `n` equals the requested seed count.
 are exposed**, so it cannot independently confirm all 1,000 individual
 records. That missing hook is reported rather than fabricating records.
 
-Issue #1 / PR #3's seed-runner scaffolding is already on `main` (see
-[seed-runner.md](seed-runner.md)). The gate uses the seed runner's shared
-`wilson_bounds` calculation with the legacy `z = 1.96`. It reports `method`,
-`confidence`, `lower`, and `upper`, plus `z` to record the critical value.
-The binary still exposes aggregate results only, so the adapter cannot use
-the seed runner's individual-seed outcome hook.
+The [seed runner](seed-runner.md) provides the shared `wilson_bounds`
+calculation. The gate uses the legacy `z = 1.96` and reports `method`,
+`confidence`, `lower`, `upper`, and `z`. The binary supplies only aggregate
+results. The seed runner's outcome hook requires a result for each seed.
 
 Hooks: `sim/tools/world_wide.cpp`, `sim/gates_l2.sh`, `sim/world_wide_l2.json`
 (schema context), `sim/world_wide_l3.txt` (historical explanation), and
