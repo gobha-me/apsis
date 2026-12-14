@@ -7,26 +7,52 @@
 namespace {
 using namespace holds_test;
 
-Json wide_hold_volume() {
-  auto design = volume(2, 7, 6, hold(0, 1, 5, 6, 12, 12));
-  for (int deck : {0, 1})
-    fill(design, deck, 2, 2, 24, 22);
-  design["decks"][1]["floors"].erase("14,12");
+constexpr int hold_work_limit = 1'000'000;
+constexpr int reactor_x = 12;
+constexpr int reactor_y = 4;
+constexpr int reactor_width = 50;
+constexpr int reactor_height = 26;
+constexpr int grid_width = reactor_x + reactor_width;
+constexpr int grid_height = reactor_y + reactor_height;
+constexpr int lower_floors = 10 * 10 + reactor_width * reactor_height;
+constexpr int upper_floors = 6 + 9 + 3;
+constexpr int shared_labels = lower_floors + upper_floors;
+
+// Each distinct record costs one record, two deck visits, both route scans,
+// the upper floor scan, three comparisons per module, and two ladder checks.
+constexpr int rectangle_work(int upper, int modules) {
+  return 1 + 2 + lower_floors + 2 * upper + 3 * modules + 2;
+}
+
+Json hold_work_volume(const Json &opening) {
+  auto design = volume(2, 10, 6, opening);
+  // The lower hull pays for route scans, but the reactor's footprint leaves
+  // only the original 10x10 room walkable. The upper ladder aisle provides
+  // access to every hold without filling the rest of the deck.
+  auto &reactor = design["decks"][0]["modules"][1];
+  reactor["type"] = "reactor";
+  reactor["x"] = reactor_x;
+  reactor["y"] = reactor_y;
+  fill(design, 0, reactor_x, reactor_y, reactor_width, reactor_height);
+
+  design["decks"][1]["floors"] = Json::object();
+  fill(design, 1, 10, 6, 6, 1);
+  fill(design, 1, 15, 7, 1, 9);
+  fill(design, 1, 16, 13, 1, 3);
   return design;
 }
 
-Json wide_hold_records() {
-  // Every rectangle contains the opening at (14,12).
+Json hold_work_records() {
+  // Every rectangle touches the ladder aisle and contains the opening at
+  // (14,12) and the separate upper cargo footprint at (15,13) through (16,15).
   auto records = Json::array();
-  for (int y = 6; y <= 12; ++y)
-    for (int x = 5; x <= 14; ++x)
-      for (int right = 17; right <= 21; ++right)
-        for (int bottom = 18; bottom <= 19; ++bottom)
+  for (int y = 8; y <= 12; ++y)
+    for (int x = 8; x <= 10; ++x)
+      for (int right = 17; right <= 27; ++right)
+        for (int bottom = 16; bottom <= 20; ++bottom)
           records.push_back(hold(0, 1, x, y, right - x, bottom - y));
   return records;
 }
-
-constexpr int hold_work_limit = 1'000'000;
 
 void limited(const Json &report, std::string_view path) {
   require(report.at("status") == "FAIL" && report.at("pass") == false &&
@@ -41,23 +67,30 @@ void limited(const Json &report, std::string_view path) {
 
 int main() {
   const auto schema = schemas();
-  const auto active = rules(schema);
+  auto rule_data = rules(schema).data();
+  rule_data["grid"] = {{"w", grid_width}, {"h", grid_height}};
+  for (auto &part : rule_data.at("parts")) {
+    if (part.at("id") == "reactor") {
+      part["w"] = reactor_width;
+      part["h"] = reactor_height;
+    }
+  }
+  const auto fixture_rules = load_rules(rule_data.dump(), schema);
+  require(fixture_rules.ok(), "The hold-work fixture rules must load");
+  const auto &active = *fixture_rules.value;
+  const auto records = hold_work_records();
+  const auto &opening = records.at(0);
+  const auto fixture = hold_work_volume(opening);
   Suite suite;
   suite.run("hold work reuses repeated records and bounds distinct geometry", [&] {
-    auto design = wide_hold_volume();
-    const auto opening = design.at("holds").at(0);
-    const auto port = add_module(design, "dockingPort", 6, 22);
+    auto design = fixture;
+    const auto port = add_module(design, "dockingPort", 6, 10);
 
     design["holds"] = std::vector<Json>(2048, opening);
     accepted(design, active, schema);
 
-    const auto records = wide_hold_records();
-    // On this fixture, both decks are labelled once. Each distinct record
-    // adds two deck visits, both route scans, the upper floor scan, three
-    // comparisons per module, and two aligned ladder checks. Every record
-    // also costs one unit, including each repeat used to reach equality.
-    constexpr int shared_labels = 528 + 527;
-    constexpr int distinct_work = 1 + 2 + (528 + 527) + 527 + 3 * 7 + 2;
+    constexpr int distinct_work = rectangle_work(upper_floors, 7);
+    static_assert(2048 * distinct_work > hold_work_limit);
     constexpr int distinct_records = (hold_work_limit - shared_labels) / distinct_work;
     constexpr int repeated_records = (hold_work_limit - shared_labels) % distinct_work;
     design["holds"] = Json(records.begin(), records.begin() + distinct_records);
@@ -99,25 +132,23 @@ int main() {
     auto rule_data = active.data();
     for (auto &part : rule_data.at("parts")) {
       if (part.at("id") == "shuttleDock") {
-        part["carrier"]["maxWidthM"] = 48;
-        part["carrier"]["maxLengthM"] = 44;
+        part["carrier"]["maxWidthM"] = (grid_width - 2) * 2;
+        part["carrier"]["maxLengthM"] = (grid_height - 2) * 2;
       }
     }
     const auto policy = load_rules(rule_data.dump(), schema);
     require(policy.ok(), "The carrier envelope must admit the full fixture");
 
-    auto host = wide_hold_volume();
-    add_module(host, "shuttleDock", 14, 18);
-    auto child = wide_hold_volume();
+    auto host = fixture;
+    add_module(host, "shuttleDock", 4, 6);
+    auto child = fixture;
     child["buildType"] = "ship";
-    add_module(child, "microEngine", 9, 22);
-    const auto records = wide_hold_records();
-    constexpr int labels_per_ship = 528 + 527;
-    constexpr int per_rectangle = 1 + 2 + 528 + 2 * 527 + 3 * 7 + 2;
-    constexpr int rectangles_per_ship = (hold_work_limit - 2 * labels_per_ship) /
+    add_module(child, "microEngine", 6, 10);
+    constexpr int per_rectangle = rectangle_work(upper_floors, 7);
+    constexpr int rectangles_per_ship = (hold_work_limit - 2 * shared_labels) /
                                         (2 * per_rectangle);
     constexpr int repeats = hold_work_limit -
-                            2 * (labels_per_ship + rectangles_per_ship * per_rectangle);
+                            2 * (shared_labels + rectangles_per_ship * per_rectangle);
     host["holds"] = Json(records.begin(), records.begin() + rectangles_per_ship);
     child["holds"] = host.at("holds");
     for (int i = 0; i < repeats; ++i)
@@ -140,19 +171,18 @@ int main() {
     require(rendered.artifacts.empty(), "Nested exhaustion yields no artifacts");
   });
   suite.run("unsupported upper footprint cells count toward the hold-work limit", [&] {
-    auto design = wide_hold_volume();
-    add_module(design, "dockingPort", 6, 22);
+    auto design = fixture;
+    add_module(design, "dockingPort", 6, 10);
     const auto id = design.at("nextId").get<int>();
     design["nextId"] = id + 1;
     design["decks"][1]["modules"].push_back(
         {{"id", id}, {"type", "cargo"}, {"x", 15}, {"y", 13}, {"r", 0}});
     design["decks"][1]["floors"].erase("16,15");
 
-    const auto records = wide_hold_records();
-    constexpr int labels = 528 + 526;
+    constexpr int labels = lower_floors + upper_floors - 1;
     // Every rectangle contains the unsupported 2-by-3 part and the separate
     // open column. The footprint scan pays for the five additional cells.
-    constexpr int per_rectangle = 1 + 2 + 528 + 2 * 526 + 3 * 8 + 2 + 5;
+    constexpr int per_rectangle = rectangle_work(upper_floors - 1, 8) + 5;
     constexpr int distinct = (hold_work_limit - labels) / per_rectangle;
     constexpr int repeats = (hold_work_limit - labels) % per_rectangle;
     design["holds"] = Json(records.begin(), records.begin() + distinct);
