@@ -15,17 +15,17 @@ complete readiness is null and direct totals are unavailable. Jump readiness
 remains null throughout. Performance evaluation belongs to separate Shipyard
 tooling.
 
-Build from the repository root, using the host's heavy-work wrapper:
+Build from the repository root.
 
 ```sh
-heavy-run sh -c 'cmake -S tools/shipyard_analysis -B "$TMPDIR/shipyard-analysis" \
-  -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF && \
-  cmake --build "$TMPDIR/shipyard-analysis" --target shipyard-validate --parallel 2'
+cmake -S tools/shipyard_analysis -B "$TMPDIR/shipyard-analysis" \
+  -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build "$TMPDIR/shipyard-analysis" --target shipyard-validate --parallel 2
 ```
 
 CMake 3.20+, C++23, and OpenSSL 3.x development files match the existing Shipyard
 library requirements. This entry point leaves `shipyard/CMakeLists.txt` and the
-root tooling build unchanged. A busy heavy-work slot means defer the build.
+root tooling build unchanged.
 
 Inspect a plan without a binary, then use another fresh directory for the run:
 
@@ -44,8 +44,8 @@ against snapshots of the regular `*.schema.json` files and the exact selected
 rules bytes. All cases use the rules copy, even if the original pathname changes
 during the run. Each input is at most 8 MiB. At most 64 total source × grid cases
 are allowed, with a default 30-second timeout per case (`--timeout`, bounded to
-300 seconds). Larger analyses should use the host's heavy-work controls and
-separate bounded plans.
+300 seconds). Split larger analyses into separate bounded plans within your
+environment's resource limits.
 
 For example, measure Wren's current loaded mass across an explicit cargo and
 jump-fuel load grid:
