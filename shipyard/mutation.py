@@ -158,7 +158,7 @@ def main():
         run(
             "mull-runner",
             "--workers",
-            "2",
+            "4",
             "--timeout",
             str(int(timeout * 1000)),
             "--include-not-covered",

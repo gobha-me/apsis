@@ -5,5 +5,5 @@ includePaths:
   - '/shipyard/src/.*'
   - '/shipyard/include/.*'
 parallelization:
-  workers: 2
-  executionWorkers: 2
+  workers: 4
+  executionWorkers: 4
