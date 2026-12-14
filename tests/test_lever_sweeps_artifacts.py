@@ -18,28 +18,35 @@ def imported_result_hashes():
 class LeverSweepArtifactTests(LeverSweepTestCase):
     def test_empty_inherited_hooks_are_stripped_from_child_environment(self):
         self.fixture_binary()
-        # Empty hooks pass the parent's truthy-value guard but must not leak.
-        result = self.cli(
-            "run",
-            *self.run_arguments(),
-            environment={hook: "" for hook in ENV_HOOKS},
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        manifest = self.manifest()
-        self.assertEqual(manifest["status"], "complete")
-        self.assertEqual(set(manifest["cases"]), {"baseline", "mass", "drive", "space"})
-        for name, case in manifest["cases"].items():
-            with self.subTest(case=name):
-                observed = json.loads(
-                    (self.output / name / "stdout.log").read_text(encoding="utf-8")
+        # Empty hooks pass the parent's guard. If APSIS_DRIVE reaches
+        # pilot_exp as an empty string, it is interpreted as zero.
+        inherited_groups = [(hook,) for hook in ENV_HOOKS] + [ENV_HOOKS]
+        for inherited in inherited_groups:
+            with self.subTest(inherited=inherited):
+                output = self.work / "-".join(inherited)
+                result = self.cli(
+                    "run",
+                    *self.run_arguments(output=output),
+                    environment=dict.fromkeys(inherited, ""),
                 )
-                for hook in ENV_HOOKS:
-                    if hook != "APSIS_SET":
-                        self.assertNotIn(hook, observed["hooks"])
-                self.assertTrue(observed["hooks"]["APSIS_SET"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                manifest = self.manifest(output)
+                self.assertEqual(manifest["status"], "complete")
                 self.assertEqual(
-                    observed["hooks"]["APSIS_SET"], case["environment"]["APSIS_SET"]
+                    set(manifest["cases"]), {"baseline", "mass", "drive", "space"}
                 )
+                for name, case in manifest["cases"].items():
+                    with self.subTest(case=name):
+                        observed = json.loads(
+                            (output / name / "stdout.log").read_text(encoding="utf-8")
+                        )
+                        hooks = {
+                            key: value
+                            for key, value in observed["hooks"].items()
+                            if key in ENV_HOOKS
+                        }
+                        self.assertTrue(hooks.get("APSIS_SET"))
+                        self.assertEqual(hooks, case["environment"])
 
     def test_fixture_run_isolates_fixed_filenames_and_records_actual_invocations(self):
         before = imported_result_hashes()
