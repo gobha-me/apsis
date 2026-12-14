@@ -1,4 +1,8 @@
-"""Run a fresh paired world_wide sample and preserve the layer-2 war gate."""
+"""Run a fresh paired world_wide sample and evaluate the layer-2 war gate.
+
+If the off arm has zero wars, skip the ratio check and decide the gate by
+Wilson interval overlap.
+"""
 
 import argparse
 from datetime import datetime, timezone
