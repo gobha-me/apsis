@@ -151,6 +151,41 @@ int main() {
             "An ordinary note that spells out the notice still has a text limit");
   });
 
+  // Reserve the only slot for the notice so a missing schema check still reaches the assertions.
+  const auto one = policy(active, schema, 1);
+  suite.run("carried craft reject invalid notice provenance", [&] {
+    auto carrier = blank();
+    carrier["decks"][0]["modules"].push_back(
+        {{"id", 1}, {"type", "shuttleDock"}, {"x", 0}, {"y", 0}, {"r", 0}, {"craft", blank()}});
+    carrier["nextId"] = 2;
+    require(import_definition(carrier.dump(), one, schema).ok(),
+            "The carrier and its craft must import before adding the provenance flag");
+    auto &craft = carrier["decks"][0]["modules"][0]["craft"];
+    craft["migrationNotesDropped"] = true;
+    const auto empty = import_definition(carrier.dump(), one, schema);
+    require(!empty.ok() && issue(empty.issues, "schema_error", "/decks/0/modules/0/craft"),
+            "The craft schema alternative must reject an empty list with the provenance flag");
+    craft["migrationNotes"] = Json::array({"A", notice});
+    const auto misplaced = import_definition(carrier.dump(), one, schema);
+    require(!misplaced.ok() && issue(misplaced.issues, "schema_error", "/decks/0/modules/0/craft"),
+            "The craft schema alternative must reject a notice outside the first slot");
+  });
+
+  suite.run("v4 definition wrappers reject invalid notice provenance", [&] {
+    const auto original = import_definition(blank().dump(), one, schema);
+    require(original.ok(), "A valid v4 wrapper must be available");
+    auto wrapper = original.value->definition;
+    auto &blueprint = wrapper["blueprint"];
+    blueprint["migrationNotesDropped"] = true;
+    const auto empty = import_definition(wrapper.dump(), one, schema);
+    require(!empty.ok() && issue(empty.issues, "schema_error", "/blueprint/migrationNotes"),
+            "A wrapped empty list cannot carry dropped-note provenance");
+    blueprint["migrationNotes"] = Json::array({"A", notice});
+    const auto misplaced = import_definition(wrapper.dump(), one, schema);
+    require(!misplaced.ok() && issue(misplaced.issues, "schema_error", "/blueprint/migrationNotes/0"),
+            "A wrapped list must carry its notice in the first slot");
+  });
+
   suite.run("caps one and two reserve a bounded history slot", [&] {
     auto source = blank();
     source["migrationNotes"] = Json::array({"A", "B", "C"});
