@@ -253,35 +253,50 @@ class DeterminismReportTests(unittest.TestCase):
                 self.write_json(path, record)
                 self.assert_failure(report_dir, artifact_dir, diagnostic)
 
-    def test_informational_count_rejects_wrong_total(self):
-        for count in (4, 6):
-            with self.subTest(count=count):
-                report_dir, artifact_dir = self.fixture_reports()
-                path = report_dir / "pilot_gates_l3.json"
-                data = self.read_json(path)
-                data["teeth"] = [count, count]
-                self.write_json(path, data)
-                self.assert_failure(
-                    report_dir,
-                    artifact_dir,
-                    f"teeth: got {count}/{count}, expected 5/5",
-                )
+    def test_count_pairs_reject_matching_counts_with_wrong_totals(self):
+        for name, key, total in (
+            ("world_core_l2.json", "checkpointResume", 14),
+            ("pilot_gates_l3.json", "teeth", 5),
+        ):
+            for count in (total - 1, total + 1):
+                with self.subTest(name=name, key=key, count=count):
+                    report_dir, artifact_dir = self.fixture_reports()
+                    path = report_dir / name
+                    data = self.read_json(path)
+                    data[key] = [count, count]
+                    self.write_json(path, data)
+                    self.assert_failure(
+                        report_dir,
+                        artifact_dir,
+                        f"{key}: got {count}/{count}, expected {total}/{total}",
+                    )
 
     def test_layer1_gate_below_total_fails_the_report(self):
-        report_dir, artifact_dir = self.fixture_reports()
-        self.write_json(
-            report_dir / "gates_l1.json", [{"gate": "fixture", "ok": 0, "n": 1}]
-        )
-        self.assert_failure(
-            report_dir, artifact_dir, "Layer-1: layer-1 gate failed: fixture"
-        )
+        for ok in (0, 1):
+            with self.subTest(ok=ok):
+                report_dir, artifact_dir = self.fixture_reports()
+                self.write_json(
+                    report_dir / "gates_l1.json",
+                    [
+                        {"gate": "passing", "ok": 2, "n": 2},
+                        {"gate": "failing", "ok": ok, "n": 2},
+                    ],
+                )
+                self.assert_failure(
+                    report_dir, artifact_dir, "Layer-1: layer-1 gate failed: failing"
+                )
 
-    def test_empty_layer1_report_is_rejected(self):
-        report_dir, artifact_dir = self.fixture_reports()
-        self.write_json(report_dir / "gates_l1.json", [])
-        self.assert_failure(
-            report_dir, artifact_dir, "Layer-1: layer-1 report must be a nonempty array"
-        )
+    def test_layer1_report_requires_a_nonempty_array(self):
+        for data in ([], {"gate": "fixture", "ok": 1, "n": 1}):
+            with self.subTest(data=data):
+                report_dir, artifact_dir = self.fixture_reports()
+                self.write_json(report_dir / "gates_l1.json", data)
+                result = self.assert_failure(
+                    report_dir,
+                    artifact_dir,
+                    "Layer-1: layer-1 report must be a nonempty array",
+                )
+                self.assertNotIn("| Layer-1 standing gates |", result.stdout)
 
     def test_existing_enforced_checkpoint_counts_still_fail_the_report(self):
         for name, field, value in (
