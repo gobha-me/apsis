@@ -40,3 +40,13 @@ structure and data shapes; it is not a library or build dependency.
   - `utf8proc.h`: `08da85e820efaa3613500946c26b2dc427a07f76001ed7c16bc90f298b814c35`.
   - `utf8proc_data.c`: `b4911d4162d216afa612317a9b981851e15d672f4d93b25f3a1eb986f8c0aedb`.
   - `LICENSE.md`: `3b510150d34f248a221bb88e1d811238d6c6c18b51231822c42974c39bb07256`.
+
+- **cpp-httplib 0.70.0**, MIT: header-only HTTP/1.1 transport for the standalone
+  Linux adapter. The core library does not link it. Uses the built-in HTTP
+  parser and bounded connection pool with no optional compression or TLS
+  backends enabled. The [upstream release](https://github.com/yhirose/cpp-httplib/releases/tag/v0.70.0)
+  pins commit `1f59c57662156cc07bd7638b68534d90b430dff1`.
+  SHA-256 of the vendored files. The license omits the upstream trailing blank line.
+
+  - `httplib.h`: `afeedaf2711c84793bfd09c9a20abf1b67747163f9b0be72f860e93de8ddba55`.
+  - `LICENSE`: `f8c53951438545b8ed61176d9071bd1039e81502f9ec9590b85ccd5c71a08473`.
