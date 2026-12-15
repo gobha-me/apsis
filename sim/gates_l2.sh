@@ -3,12 +3,14 @@
 set -e
 cd "$(dirname "$0")"; V=${V020:-/home/claude/logi}; HERE=$(pwd)
 cmake -S . -B build -G "Unix Makefiles" >/dev/null && cmake --build build -j2 >/dev/null
+T=$(mktemp -d "${TMPDIR:-/tmp}/gates_l2.XXXXXX")
+trap 'rm -rf "$T"' EXIT
 echo "== port: intents off = v0.20, state at every month end, 7 seeds x 300 years"
 PORT=0; for sm in 333860:4 110478:4 697804:4 57206:4 632322:4 517908:4 552723:5; do s=${sm%:*}; m=${sm#*:}
-  (cd "$V" && node "$HERE/ref/world_ref.js" "$V/logi20.js" "$V/exp20.js" $s $m 300 > /tmp/js_$s.txt 2>/dev/null)
-  ./build/world_port $s $m 300 > /tmp/cc_$s.txt 2>/dev/null
-  if paste /tmp/js_$s.txt /tmp/cc_$s.txt | awk '$1!=$2{exit 1}'; then PORT=$((PORT+1)); echo "  $s match $(wc -l < /tmp/cc_$s.txt) months"; else echo "  $s MISMATCH"; fi; done
-APSIS_TEETH=1 ./build/world_port 333860 4 300 > /tmp/teeth.txt 2>/dev/null; if paste /tmp/js_333860.txt /tmp/teeth.txt | awk '$1!=$2{exit 1}'; then TEETH=0; else TEETH=1; fi
+  (cd "$V" && node "$HERE/ref/world_ref.js" "$V/logi20.js" "$V/exp20.js" $s $m 300 > "$T/js_$s.txt" 2>/dev/null)
+  ./build/world_port $s $m 300 > "$T/cc_$s.txt" 2>/dev/null
+  if paste "$T/js_$s.txt" "$T/cc_$s.txt" | awk '$1!=$2{exit 1}'; then PORT=$((PORT+1)); echo "  $s match $(wc -l < "$T/cc_$s.txt") months"; else echo "  $s MISMATCH"; fi; done
+APSIS_TEETH=1 ./build/world_port 333860 4 300 > "$T/teeth.txt" 2>/dev/null; if paste "$T/js_333860.txt" "$T/teeth.txt" | awk '$1!=$2{exit 1}'; then TEETH=0; else TEETH=1; fi
 echo "  port $PORT/7, teeth (one number off by one diverges) $TEETH/1"
 echo "== world gates"; ./build/world_gates 300 | grep -E "general war|intents|threads"; ./build/world_gates sample 200
 echo "== standing gates"; ./build/world_core gates
