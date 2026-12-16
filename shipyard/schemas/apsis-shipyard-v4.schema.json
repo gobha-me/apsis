@@ -53,12 +53,8 @@
         "required": ["x", "y", "w", "h", "firstDeck", "lastDeck"], "additionalProperties": false
       }
     },
-    "nextId": {"type": "integer", "minimum": 1}, "migrationNotes": {"type": "array", "items": {"type": "string"}},
-    "migrationNotesDropped": {"const": true}
+    "nextId": {"type": "integer", "minimum": 1}, "migrationNotes": {"type": "array", "items": {"type": "string"}}
   },
-  "if": {"required": ["migrationNotesDropped"]},
-  "then": {"properties": {"migrationNotes": {"minItems": 1,
-    "prefixItems": [{"enum": ["Older migration notes were dropped.", "…"]}]}}},
   "required": ["schema", "name", "buildType", "budget", "loads", "decks", "nextId", "migrationNotes"],
   "additionalProperties": false
 }
