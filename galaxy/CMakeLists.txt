@@ -5,6 +5,22 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(GALAXY_ENABLE_GLIBCXX_ASSERTIONS "Enable libstdc++ assertions in Galaxy targets" OFF)
+if(GALAXY_ENABLE_GLIBCXX_ASSERTIONS)
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles([[
+    #include <version>
+    #ifndef __GLIBCXX__
+    #error This configuration requires libstdc++
+    #endif
+    int main() { return 0; }
+  ]] GALAXY_USES_LIBSTDCXX)
+  if(NOT GALAXY_USES_LIBSTDCXX)
+    message(FATAL_ERROR "GALAXY_ENABLE_GLIBCXX_ASSERTIONS requires a compiler using libstdc++")
+  endif()
+  add_compile_definitions(_GLIBCXX_ASSERTIONS)
+endif()
+
 add_library(apsis-galaxy src/map.cpp)
 add_library(apsis::galaxy ALIAS apsis-galaxy)
 target_include_directories(apsis-galaxy PUBLIC include)
