@@ -1,0 +1,5 @@
+/build/
+/project/.godot/
+/project/bin/*.so
+/project/*.uid
+/project/bin/*.uid

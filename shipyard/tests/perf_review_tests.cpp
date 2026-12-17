@@ -622,12 +622,57 @@ int main(int argc, char **argv) {
             "The default one-deck blank is named Main deck 1");
   });
 
+  suite.run("generated blank deck names import at the UTF-8 character limit", [&] {
+    const auto prefix = std::string(44, 'd') + "\xC3\xA9";
+    auto data = active.data();
+    data["limits"]["minDecks"] = 10;
+    data["limits"]["maxDecks"] = 10;
+    data["limits"]["maxDeckName"] = 48;
+    data["defaults"]["deckName"] = prefix;
+    const auto exact = load_rules(canonical_json(data), schema);
+    require(exact.ok(), "A 45-character default leaves room for the suffix 10");
+    const auto exact_blank = blank_blueprint(*exact.value);
+    const auto accepted = perf(canonical_json(exact_blank), *exact.value,
+                               schema, {}, {});
+    require(!accepted.at("data").is_null(),
+            "A generated 48-character deck name must import");
+    require(accepted.at("data").at("definition").at("blueprint")
+                .at("decks").back().at("name") == prefix + " 10",
+            "Import preserves the generated name at the boundary");
+
+    const auto longer_prefix = prefix + "\xC3\xA9";
+    data["limits"]["maxDeckName"] = 49;
+    data["defaults"]["deckName"] = longer_prefix;
+    const auto wider = load_rules(canonical_json(data), schema);
+    require(wider.ok(), "The longer default fits the wider rules");
+    const auto over_blank = blank_blueprint(*wider.value);
+    require(over_blank.at("decks").back().at("name") == longer_prefix + " 10",
+            "The generated name is one character over the import limit");
+    const auto rejected = perf(canonical_json(over_blank), *exact.value,
+                               schema, {}, {});
+    require(rejected.at("data").is_null(),
+            "Import rejects a generated 49-character name at a limit of 48");
+  });
+
+  suite.run("deck name defaults reserve space for the maximum deck number", [&] {
+    auto data = active.data();
+    data["limits"]["minDecks"] = 9;
+    data["limits"]["maxDecks"] = 9;
+    data["limits"]["maxDeckName"] = 48;
+    data["defaults"]["deckName"] = std::string(45, 'd') + "\xC3\xA9";
+    require(load_rules(canonical_json(data), schema).ok(),
+            "A 46-character default fits with a one-digit deck number");
+    data["limits"]["maxDecks"] = 10;
+    require(!load_rules(canonical_json(data), schema).ok(),
+            "Rules reject the two-digit suffix even when minDecks stays at 9");
+  });
+
   suite.run("blank creation caps deck count and UTF-8 name bytes", [&] {
     const auto with_decks = [&](int count, std::string_view name) {
       auto data = active.data();
       data["limits"]["minDecks"] = count;
       data["limits"]["maxDecks"] = count;
-      data["limits"]["maxDeckName"] = 1025;
+      data["limits"]["maxDeckName"] = 1028;
       data["defaults"]["deckName"] = name;
       const auto loaded = load_rules(canonical_json(data), schema);
       require(loaded.ok(), "These deck defaults must satisfy the game rules");

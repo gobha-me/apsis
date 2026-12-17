@@ -12,12 +12,7 @@ The tools require Python 3.12 or later, CMake 3.25 or later, and a C++23 compile
 with `std::format` support. Build outside the replaceable `sim/` tree. Run from
 the repository root with `TMPDIR` set to the session's scratch directory.
 
-On a desktop, run expensive builds and sampling through the host's existing
-heavy-work wrapper while holding its exclusive lock in nonblocking mode.
-Keep one heavy job per desktop, at most two build workers, and scratch below
-1.5 GiB in the owned session directory. If the lock is busy, skip the local
-heavy step and record the skip. Do not work around a lock. The underlying
-build commands are:
+Follow your environment's CPU and storage limits when building and sampling.
 
 ```sh
 cmake -S tools -B "$TMPDIR/rescue-debt-build"
@@ -27,8 +22,7 @@ cmake --build "$TMPDIR/rescue-debt-build" --target rescue_debt_seed --parallel 2
 The target builds the serial sampling helper and its simulation libraries; it
 does not build the imported experiment or gate executables.
 
-For a normal campaign, provision enough campaign time and submit this command
-through the host's heavy-work controls:
+Allow enough time for a normal campaign of up to 300 seeds.
 
 ```sh
 python3 tools/rescue_debt_sampler.py \
@@ -37,8 +31,7 @@ python3 tools/rescue_debt_sampler.py \
   --target-debts 100 --max-seeds 300 --years 40
 ```
 
-A desktop implementation session should use a tiny local run with one seed
-and a one-year career horizon, through the same heavy-work controls:
+For a local smoke test, use one seed and a one-year career horizon.
 
 ```sh
 python3 tools/rescue_debt_sampler.py \

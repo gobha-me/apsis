@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
     name: ci
@@ -57,6 +61,7 @@ jobs:
             xargs -0 -r clang-tidy-20 -p build/shipyard --warnings-as-errors='*' \
               --header-filter='(^|/)shipyard/(src|include|tests)/'
       - name: Mutation test shipyard (Mull 0.37.0)
+        if: github.event_name == 'pull_request'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends clang-20 libclang-rt-20-dev
@@ -78,8 +83,8 @@ jobs:
             -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             "-DCMAKE_CXX_FLAGS=-g -gz=zlib -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-20" \
             "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--compress-debug-sections=zlib"
-          cmake --build "$RUNNER_TEMP/shipyard-mull-build" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/shipyard-mull-build" --output-on-failure --parallel 2
+          cmake --build "$RUNNER_TEMP/shipyard-mull-build" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/shipyard-mull-build" --output-on-failure --parallel 4
           python shipyard/mutation.py "$RUNNER_TEMP/shipyard-mull-build"
       - name: Build and test rescue-debt helper
         env:
@@ -154,3 +159,31 @@ jobs:
           cmake -S galaxy -B build/galaxy -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_FLAGS=-Werror
           cmake --build build/galaxy --parallel 2
           ctest --test-dir build/galaxy --output-on-failure
+
+  shipyard-container:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build Shipyard container
+        id: container_build
+        if: hashFiles('shipyard/Dockerfile') != ''
+        run: |
+          revision=$(git rev-parse HEAD)
+          rules_sha256=$(sha256sum shipyard/rules/apsis-rules-v4.json | cut -d' ' -f1)
+          docker build -f shipyard/Dockerfile \
+            --build-arg "VCS_REF=$revision" \
+            --build-arg "RULES_SHA256=$rules_sha256" \
+            --tag shipyard:local shipyard
+      - name: Smoke test Shipyard container
+        if: steps.container_build.outcome == 'success'
+        run: python3 shipyard/tests/container_smoke.py shipyard:local
+      - name: Record Shipyard image ID
+        if: ${{ !cancelled() && steps.container_build.outcome == 'success' }}
+        run: |
+          image_id=$(docker image inspect --format '{{.Id}}' shipyard:local)
+          printf 'Shipyard image ID: %s\n' "$image_id" >> "$GITHUB_STEP_SUMMARY"

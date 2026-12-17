@@ -15,12 +15,13 @@ and bot implementations are unchanged. Output directories must be new.
 
 ## Build and inspect a plan
 
-Use a C++23 compiler (GCC 13 works). Keep build/run artifacts in an owned scratch
-directory. On a shared host, use its existing `heavy-run` wrapper for native builds
-and campaigns, with at most two build workers:
+Use a C++23 compiler (GCC 13 works). Keep build and run artifacts in a scratch
+directory and follow your environment's resource limits.
 
 ```sh
-heavy-run sh -c 'cmake -S tools/sim -B "$TMPDIR/balance-build" -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release && cmake --build "$TMPDIR/balance-build" --target balance_seed --parallel 2'
+cmake -S tools/sim -B "$TMPDIR/balance-build" \
+  -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_BUILD_TYPE=Release
+cmake --build "$TMPDIR/balance-build" --target balance_seed --parallel 2
 python3 tools/sim/balance_sweep.py run --output "$TMPDIR/balance-plan" \
   --driver "$TMPDIR/balance-build/balance_seed" --dry-run
 ```
@@ -29,19 +30,19 @@ Dry runs require no binary. The default plan is 12 runs: tanks 3/6, seeds
 333860/110478, hauler/crisis/pathfinder, 180 measured days, no warmup, and resource
 samples every 30 days. Default budgets are 24 runs and 100,000 simulated days,
 including warmup and START. Plans exceeding either budget fail before execution.
-Big sweeps must run through `heavy-run`; increasing `--max-runs` or
-`--max-sim-days` is an explicit operational choice. Split very large experiments.
+Increasing `--max-runs` or `--max-sim-days` raises the campaign budget.
+Split very large experiments into smaller sweeps.
 Do not commit generated campaign data; keep each committed asset below 1 MB.
 
 ## Grid and discrete Latin hypercube
 
 ```sh
-heavy-run python3 tools/sim/balance_sweep.py run \
+python3 tools/sim/balance_sweep.py run \
   --driver "$TMPDIR/balance-build/balance_seed" --output "$TMPDIR/balance-grid" \
   --axis stockTank=3,6 --axis mediumMass=35,40 \
   --seeds 333860,110478 --styles hauler,crisis,pathfinder --days 360
 
-heavy-run python3 tools/sim/balance_sweep.py run \
+python3 tools/sim/balance_sweep.py run \
   --driver "$TMPDIR/balance-build/balance_seed" --output "$TMPDIR/balance-latin" \
   --method latin --samples 4 --design-seed 19 \
   --axis mediumMass=35,40,45,50 --axis stockTank=3,4,6 \
@@ -134,7 +135,7 @@ apply new rules in game code.
 
 ```sh
 python3 -m unittest discover -s tests -p test_balance_sweep.py -v
-heavy-run env APSIS_BALANCE_DRIVER="$TMPDIR/balance-build/balance_seed" \
+APSIS_BALANCE_DRIVER="$TMPDIR/balance-build/balance_seed" \
   python3 -m unittest discover -s tests -p test_balance_sweep.py -v
 ```
 

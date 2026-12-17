@@ -1,0 +1,11 @@
+#pragma once
+
+namespace apsis::shipyard::headless {
+inline constexpr char install_assets[] = "@headless_install_assets@";
+inline constexpr char source_assets[] = "@CMAKE_CURRENT_SOURCE_DIR@";
+inline constexpr char installed_rules_path[] = "@headless_rules@";
+inline constexpr char installed_rules_sha[] = "@headless_rules_sha@";
+struct AssetDigest { const char* path; const char* sha; };
+inline constexpr AssetDigest installed_assets[]{
+@headless_asset_digests@};
+} // namespace apsis::shipyard::headless
